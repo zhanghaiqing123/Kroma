@@ -62,6 +62,7 @@ private fun MainActivity.trHymt3Page() {
         tr(R.string.tr_model) + "：" + if (TrModels.present(models.root)) tr(R.string.tr_hymt3_ready) + " " + TrModels.file(models.root).length() / 1048576 + " MB" else tr(R.string.tr_hymt3_missing),
         tr(R.string.tr_hymt3_download),
         tr(R.string.tr_hymt3_delete),
+        tr(R.string.hm_template) + "：" + TrEngine.hmTemplate(this).name,
         tr(R.string.tr_system_prompt),
         tr(R.string.tr_temperature),
         tr(R.string.tr_max_tokens)
@@ -80,18 +81,84 @@ private fun MainActivity.trHymt3Page() {
                 2 -> trConfirm(tr(R.string.tr_hymt3_delete), tr(R.string.tr_hymt3_delete_confirm)) {
                     TrModels.delete(models.root); trHymt3Page()
                 }
-                3 -> trForm(tr(R.string.tr_system_prompt), TrEngine.hymt3System(this), true, { trHymt3Page() }) { v ->
-                    prefs.edit().putString("tr_hymt3_system", v.ifBlank { TrEngine.HYMT3_DEFAULT_SYSTEM }).apply()
+                3 -> hmTemplatePage()
+                4 -> {
+                    val t = TrEngine.hmTemplate(this)
+                    trForm(tr(R.string.tr_system_prompt), t.system, true, { trHymt3Page() }) { v ->
+                        val list = ArrayList(TrEngine.hmTemplates(this))
+                        val i = TrEngine.hmTemplateIndex(this).coerceIn(0, list.size - 1)
+                        list[i] = list[i].copy(system = v.ifBlank { TrEngine.HYMT3_DEFAULT_SYSTEM })
+                        TrEngine.saveHmTemplates(this, list, i)
+                    }
                 }
-                4 -> trNumForm(tr(R.string.tr_temperature), TrEngine.hymt3Temp(this).toString(), { trHymt3Page() }) { v ->
+                5 -> trNumForm(tr(R.string.tr_temperature), TrEngine.hymt3Temp(this).toString(), { trHymt3Page() }) { v ->
                     prefs.edit().putFloat("tr_hymt3_temp", v.toFloatOrNull() ?: 0f).apply()
                 }
-                5 -> trNumForm(tr(R.string.tr_max_tokens), TrEngine.hymt3Max(this).toString(), { trHymt3Page() }) { v ->
+                6 -> trNumForm(tr(R.string.tr_max_tokens), TrEngine.hymt3Max(this).toString(), { trHymt3Page() }) { v ->
                     prefs.edit().putInt("tr_hymt3_max", v.toIntOrNull() ?: 512).apply()
                 }
             }
         }
         .setNegativeButton(tr(R.string.tr_back)) { _, _ -> trSettingsRoot() }.show().noOutside()
+}
+
+/** Hy-MT3 的提示词模板：选择 / 编辑 / 新建 / 删除（$1 = 输入框内容） */
+private fun MainActivity.hmTemplatePage() {
+    val t = TrEngine.hmTemplate(this)
+    val items = arrayOf(
+        tr(R.string.hm_current) + "：" + t.name,
+        tr(R.string.tr_choose_template),
+        tr(R.string.tr_edit_template),
+        tr(R.string.tr_new_template),
+        tr(R.string.tr_delete_template)
+    )
+    AlertDialog.Builder(this).setTitle(tr(R.string.hm_template))
+        .setItems(items) { _, i ->
+            when (i) {
+                1 -> {
+                    val list = TrEngine.hmTemplates(this); val cur = TrEngine.hmTemplateIndex(this)
+                    AlertDialog.Builder(this).setTitle(tr(R.string.tr_choose_template))
+                        .setSingleChoiceItems(list.map { it.name }.toTypedArray(), cur.coerceIn(0, list.size - 1)) { d, k ->
+                            prefs.edit().putInt("tr_hymt3_template", k).apply(); d.dismiss(); hmTemplatePage()
+                        }
+                        .setNegativeButton(tr(R.string.tr_back)) { _, _ -> hmTemplatePage() }.show().also { it.setCanceledOnTouchOutside(false) }
+                }
+                2 -> hmEditTemplate(TrEngine.hmTemplateIndex(this))
+                3 -> {
+                    val list = ArrayList(TrEngine.hmTemplates(this))
+                    list.add(TrEngine.HmTemplate(tr(R.string.tr_new_template), TrEngine.HYMT3_DEFAULT_SYSTEM, "$1"))
+                    TrEngine.saveHmTemplates(this, list, list.size - 1)
+                    hmEditTemplate(list.size - 1)
+                }
+                4 -> {
+                    val list = ArrayList(TrEngine.hmTemplates(this)); val i = TrEngine.hmTemplateIndex(this).coerceIn(0, list.size - 1)
+                    if (list.size <= 1) { Toast.makeText(this, "—", Toast.LENGTH_SHORT).show(); return@setItems }
+                    AlertDialog.Builder(this).setTitle(tr(R.string.tr_delete_template))
+                        .setMessage(tr(R.string.tr_delete_confirm, list[i].name))
+                        .setPositiveButton(tr(R.string.tr_delete_ok)) { _, _ -> list.removeAt(i); TrEngine.saveHmTemplates(this, list, 0); hmTemplatePage() }
+                        .setNegativeButton(tr(R.string.cancel)) { _, _ -> hmTemplatePage() }
+                        .show().also { it.setCanceledOnTouchOutside(false) }
+                }
+            }
+        }
+        .setNegativeButton(tr(R.string.tr_back)) { _, _ -> trHymt3Page() }.show().also { it.setCanceledOnTouchOutside(false) }
+}
+
+private fun MainActivity.hmEditTemplate(i: Int) {
+    val list = ArrayList(TrEngine.hmTemplates(this)); val t = list.getOrNull(i) ?: return
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(18), px(8), px(18), px(8)) }
+    val nameEt = EditText(this).apply { setSingleLine(); setText(t.name); setTextSize(13f) }
+    val sysEt = EditText(this).apply { minLines = 3; gravity = Gravity.TOP; setTextSize(13f); setText(t.system) }
+    val userEt = EditText(this).apply { minLines = 3; gravity = Gravity.TOP; setTextSize(13f); setText(t.user) }
+    box.addView(note(tr(R.string.tr_template), 11f)); box.addView(field(nameEt), LinearLayout.LayoutParams(-1, -2))
+    box.addView(note(tr(R.string.tr_system_prompt), 11f)); box.addView(field(sysEt), LinearLayout.LayoutParams(-1, -2))
+    box.addView(note("User（$1 = " + tr(R.string.tr_input) + "）", 11f)); box.addView(field(userEt), LinearLayout.LayoutParams(-1, -2))
+    AlertDialog.Builder(this).setTitle(tr(R.string.tr_edit_template)).setView(box)
+        .setPositiveButton(tr(R.string.save)) { _, _ ->
+            list[i] = t.copy(name = nameEt.text.toString().trim().ifEmpty { t.name }, system = sysEt.text.toString(), user = userEt.text.toString())
+            TrEngine.saveHmTemplates(this, list, i)
+        }
+        .setNegativeButton(tr(R.string.cancel)) { _, _ -> hmTemplatePage() }.show().also { it.setCanceledOnTouchOutside(false) }
 }
 
 private fun MainActivity.trCloudPage() {

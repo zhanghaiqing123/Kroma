@@ -487,4 +487,6 @@
     <string name="history_select_all">"全选"</string>
     <string name="history_model">"模型"</string>
     <string name="importing_copying_the_file">"正在把模型复制到 App 目录…"</string>
+    <string name="hm_template">"提示词模板"</string>
+    <string name="hm_current">"当前模板"</string>
 </resources>

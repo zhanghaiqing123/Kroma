@@ -487,4 +487,6 @@
     <string name="history_select_all">"All"</string>
     <string name="history_model">"Model"</string>
     <string name="importing_copying_the_file">"Copying the model into the app…"</string>
+    <string name="hm_template">"Prompt template"</string>
+    <string name="hm_current">"Current template"</string>
 </resources>

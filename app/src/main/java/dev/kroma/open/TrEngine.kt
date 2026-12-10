@@ -30,10 +30,47 @@ object TrEngine {
     fun engine(ctx: Context): String = p(ctx).getString("tr_engine", PLaMO) ?: PLaMO
 
     // ── Hy-MT3 ──
-    const val HYMT3_DEFAULT_SYSTEM = "Translate the following text into English for an AI image generator. " +
+    // 纯翻译（默认）：强约束，不让模型续写
+    const val HYMT3_DEFAULT_SYSTEM = "You are a translation engine. Translate the Chinese text into English. " +
+        "Output only the English translation. Do not explain, do not expand, do not add details."
+    // Danbooru 标签化的系统提示词（可选模板）
+    const val HYMT3_TAG_SYSTEM = "Translate the following text into English for an AI image generator. " +
         "Comma-separated short items are Danbooru-style tags: keep them short English tags. " +
         "Longer phrases are scene descriptions: translate them as natural English. Keep the commas and the order, output only the translation."
-    fun hymt3System(ctx: Context): String = p(ctx).getString("tr_hymt3_system", HYMT3_DEFAULT_SYSTEM) ?: HYMT3_DEFAULT_SYSTEM
+
+    /** Hy-MT3 的提示词模板：system + user（$1 是输入框内容），和云端一样简单直白 */
+    data class HmTemplate(val name: String, val system: String, val user: String)
+
+    fun hmTemplates(ctx: Context): List<HmTemplate> {
+        val raw = p(ctx).getString("tr_hymt3_templates", "")
+        if (!raw.isNullOrBlank()) {
+            runCatching {
+                val a = JSONArray(raw); val out = ArrayList<HmTemplate>()
+                for (i in 0 until a.length()) {
+                    val o = a.getJSONObject(i)
+                    out.add(HmTemplate(o.optString("name", "?"), o.optString("system", ""), o.optString("user", "$1")))
+                }
+                if (out.isNotEmpty()) return out
+            }
+        }
+        return listOf(
+            HmTemplate("纯翻译", HYMT3_DEFAULT_SYSTEM, "$1"),
+            HmTemplate("Danbooru 标签", HYMT3_TAG_SYSTEM, "$1"),
+            HmTemplate("官方指令", "", "Translate the following segment into English, without additional explanation.\n\n$1")
+        )
+    }
+    fun hmTemplateIndex(ctx: Context): Int = p(ctx).getInt("tr_hymt3_template", 0)
+    fun hmTemplate(ctx: Context): HmTemplate {
+        val t = hmTemplates(ctx)
+        return t.getOrNull(hmTemplateIndex(ctx).coerceIn(0, t.size - 1)) ?: t.first()
+    }
+    fun saveHmTemplates(ctx: Context, list: List<HmTemplate>, select: Int) {
+        val a = JSONArray()
+        for (t in list) a.put(JSONObject().put("name", t.name).put("system", t.system).put("user", t.user))
+        p(ctx).edit().putString("tr_hymt3_templates", a.toString()).putInt("tr_hymt3_template", select.coerceIn(0, list.size - 1)).apply()
+    }
+
+    fun hymt3System(ctx: Context): String = hmTemplate(ctx).system.ifBlank { HYMT3_DEFAULT_SYSTEM }
     fun hymt3Temp(ctx: Context): Float = p(ctx).getFloat("tr_hymt3_temp", 0f)
     fun hymt3Max(ctx: Context): Int = p(ctx).getInt("tr_hymt3_max", 512)
 
@@ -96,7 +133,7 @@ object TrEngine {
     // ───────────────────────── 调用 ─────────────────────────
 
     fun translate(ctx: Context, root: File, src: String, log: (String) -> Unit): String? = when (engine(ctx)) {
-        HYMT3 -> hmt(ctx, root, src, hymt3System(ctx), log)
+        HYMT3 -> hmt(ctx, root, src, log)
         CLOUD -> cloud(ctx, src, log)
         else -> Translator.translate(ctx, root, src, log)
     }
@@ -114,14 +151,17 @@ object TrEngine {
         }
     }
 
-    private fun hmt(ctx: Context, root: File, src: String, sys: String, log: (String) -> Unit): String? {
+    private fun hmt(ctx: Context, root: File, src: String, log: (String) -> Unit): String? {
         val model = TrModels.file(root)
         if (!model.isFile) { log("translation: no Hy-MT3 model (hymt3/${TrModels.NAME})"); return null }
         val exe = File(ctx.applicationInfo.nativeLibraryDir, "libllamacomp.so")
         if (!exe.isFile) { log("translation: libllamacomp.so missing"); return null }
+        val tmpl = hmTemplate(ctx)
+        val sys = tmpl.system.ifBlank { HYMT3_DEFAULT_SYSTEM }
+        val user = tmpl.user.ifBlank { "$1" }.replace("$1", src)
         val t0 = System.currentTimeMillis()
         val inp = File(ctx.cacheDir, "hmt_in.txt").apply {
-            writeText("<|startoftext|><|user|>" + sys + "\n\n" + src + "<|assistant|>")
+            writeText("<|startoftext|><|user|>" + sys + "\n\n" + user + "<|assistant|>")
         }
         val cmd = listOf(exe.absolutePath, "-m", model.absolutePath, "-f", inp.absolutePath, "-n", hymt3Max(ctx).toString(),
             "--temp", hymt3Temp(ctx).toString(), "-t", "4", "-c", "2048", "-no-cnv", "--no-display-prompt", "-r", "<|endoftext|>")
@@ -129,7 +169,8 @@ object TrEngine {
             val proc = ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.to(File("/dev/null"))).start()
             val out = proc.inputStream.bufferedReader().readText()
             if (!proc.waitFor(120, TimeUnit.SECONDS)) { proc.destroyForcibly(); null }
-            else out.substringBefore("<|endoftext|>").substringBefore("<|assistant|>").trim().takeIf { it.isNotEmpty() }
+            else out.substringBefore("[end of text]").substringBefore("<|endoftext|>").substringBefore("<|assistant|>")
+                .replace("<br>", "\n").replace("<br/>", "\n").trim().takeIf { it.isNotEmpty() }
         }.getOrNull().also { log("translation ${langOf(src)} -> en (Hy-MT3) ${System.currentTimeMillis() - t0} ms: ${it ?: "failed"}") }
     }
 

@@ -297,7 +297,20 @@ private fun MainActivity.importModelAs(uri: android.net.Uri, shown: String, size
     if (free < Custom.outBytes(size, fmt) + (1L shl 30)) { status(tr(R.string.not_enough_space_d_gb_needed).format(Custom.gbUp(Custom.outBytes(size, fmt) + (1L shl 30)), free shr 30)); return }
     val pfd = runCatching { contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
     if (pfd == null) { status(tr(R.string.could_not_open_the_file)); return }
-    modelJob(Custom.freeName(models.root, shown), { runCatching { pfd.close() } }) { "/proc/${android.os.Process.myPid()}/fd/${pfd.fd}" }
+    // 转换器是子进程：SELinux 下它打不开父进程的 /proc/<pid>/fd/<n>（EACCES），
+    // 所以先把内容复制进 App 私有目录（app_data_file，同 uid 子进程可读），再把普通路径交给它。
+    val tmp = File(filesDir, "import_${System.currentTimeMillis()}.bin")
+    val freeIn = android.os.StatFs(filesDir.absolutePath).availableBytes
+    if (freeIn < size + (256L shl 20)) {
+        status(tr(R.string.not_enough_space_d_gb_needed).format(Custom.gbUp(size + (256L shl 20)), freeIn shr 30)); return
+    }
+    modelJob(Custom.freeName(models.root, shown), { runCatching { pfd.close(); tmp.delete() } }) {
+        status(tr(R.string.importing_copying_the_file))
+        contentResolver.openInputStream(uri)?.use { ins ->
+            tmp.outputStream().use { out -> ins.copyTo(out, 1 shl 20) }
+        } ?: throw IllegalStateException("could not read the picked file")
+        tmp.absolutePath
+    }
 }
 
 /**

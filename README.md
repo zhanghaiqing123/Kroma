@@ -1,3 +1,23 @@
+> # ⚠️ 这是 Kroma 的个人 fork，不是上游项目
+>
+> **本仓库所有核心功能、模型、推理引擎都来自上游 [Pixfanthav/Kroma](https://github.com/Pixfanthav/Kroma)。**
+> 这里只针对个人自用的场景做了一些功能适配（本地 8081 接口、翻译增强、历史图片、保活等），
+> **没有考虑所有用户的使用体验，也不保证兼容所有机型。**
+>
+> **如果这个项目对你有帮助，请去上游仓库点 Star：**
+> **https://github.com/Pixfanthav/Kroma**
+>
+> ---
+>
+> # ⚠️ This is a personal fork, not the upstream project
+>
+> **All the core features, models and the NPU engine come from upstream [Pixfanthav/Kroma](https://github.com/Pixfanthav/Kroma).**
+> This fork only adapts a few things for the author's own use (a local 8081 API, extra translation options,
+> a picture history, keep-alive). **It is not tuned for everybody and not tested on every phone.**
+>
+> **Please star the upstream repository:**
+> **https://github.com/Pixfanthav/Kroma**
+
 **English** | [한국어](README.ko.md)
 
 <h1 align="center"><img src="docs/icon.png" alt="" width="44" align="absmiddle" /> Kroma</h1>

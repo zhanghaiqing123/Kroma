@@ -185,7 +185,7 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit) {
     col.addView(info)
 
     val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(10), px(6), px(10), px(6)) }
-    fun act(label: String, on: () -> Unit) = smallBtn(label, on)
+    fun act(label: String, on: () -> Unit) = smallBtn(label, on).apply { textSize = 11f }
     val copy = act(tr(R.string.history_copy_prompt)) {
         getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("prompt", m.optString("prompt", "")))
         android.widget.Toast.makeText(this, tr(R.string.history_copied), android.widget.Toast.LENGTH_SHORT).show()
@@ -193,15 +193,14 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit) {
     val fav = act(if (History.fav(f)) tr(R.string.history_faved) else tr(R.string.history_fav)) {
         History.setFav(f, !History.fav(f)); dlg.dismiss(); onChanged()
     }
-    val share = act(tr(R.string.share)) {
-        runCatching {
-            val u = FileProvider.getUriForFile(this, "$packageName.share", f)
-            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
-        }
+    val save = act(tr(R.string.save)) {
+        runCatching { export(f) }
+            .onSuccess { android.widget.Toast.makeText(this, tr(R.string.saved), android.widget.Toast.LENGTH_SHORT).show() }
+            .onFailure { android.widget.Toast.makeText(this, it.message ?: "error", android.widget.Toast.LENGTH_LONG).show() }
     }
     val del = act(tr(R.string.tr_delete_ok)) { History.delete(f); dlg.dismiss(); onChanged() }
-    for ((i, v) in listOf(copy, fav, share, del).withIndex()) {
-        bar.addView(v, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = px(5) })
+    for ((i, v) in listOf(copy, fav, save, del).withIndex()) {
+        bar.addView(v, LinearLayout.LayoutParams(0, px(42), 1f).apply { if (i > 0) marginStart = px(5) })
     }
     col.addView(bar)
     col.addView(button(tr(R.string.close)) { dlg.dismiss() }.apply { setTextSize(11f); minHeight = 0; minimumHeight = 0 },

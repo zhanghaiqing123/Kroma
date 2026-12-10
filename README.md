@@ -32,6 +32,11 @@ Kroma is an Android app that runs image generation models on the NPU of Snapdrag
 
 *All images generated with Kroma. Mostly Krea 2 Turbo, with some Anima Turbo and FLUX.2 Klein images mixed in. Results vary with the prompt and the settings.*
 
+## This fork's additions
+
+- **Local 8081 HTTP API**: [docs/API.md](docs/API.md)
+- Translation card (PLaMo / Hy-MT3 / OpenAI-compatible cloud), picture history, keep-alive window, light/dark theme
+
 ## Features
 
 * The original fp16 weights are the default; INT8 (half the size, faster) or Q4 are there to switch to.

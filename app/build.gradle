@@ -5,14 +5,14 @@ plugins {
 
 android {
     namespace 'dev.kroma.open'
-    compileSdk 35
+    compileSdk 34
 
     defaultConfig {
-        applicationId "dev.kroma.open"
+        applicationId "dev.kroma.open.hex"
         minSdk 31          // Build.SOC_MODEL (chip detection); every supported phone shipped with 13+
-        targetSdk 35
-        versionCode 1100
-        versionName "0.11.0"
+        targetSdk 34
+        versionCode 1121
+        versionName "0.11.0-hex.21"
         ndk { abiFilters 'arm64-v8a' }
     }
     // the release key: keystore.properties beside settings.gradle (storeFile, storePassword, keyAlias, keyPassword), never in the

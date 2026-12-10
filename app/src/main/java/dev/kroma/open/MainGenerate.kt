@@ -77,6 +77,7 @@ internal fun MainActivity.maskDialog() {
  *  the area at most the model's largest (Krea: its bundle's 4096 image tokens, 1024²; the others 2048²). Fixed: Anima (its RoPE
  *  tables), SDXL (the width 1024, the engine's last level), YuE. */
 internal fun MainActivity.sizeOf(model: String, ratio: Int): Pair<Int, Int> {
+    if (ratio !in RATIOS.indices) return (sizeW.takeIf { it > 0 } ?: 1024) to (sizeH.takeIf { it > 0 } ?: 1024)
     val (_, w0, h0) = RATIOS[ratio]
     if (!sizeScalable(model)) return w0 to h0
     return fitArea(w0, h0, sizeCap(model)).let { if (model == "sdxl") sdxlFit(it) else it }
@@ -94,7 +95,9 @@ internal fun fitArea(w: Int, h: Int, cap: Double): Pair<Int, Int> {
 }
 /** The size the screen asks for: the two size sliders where the model takes any size (free ratio, area at most the model's cap), else the ratio's. */
 internal fun MainActivity.curSize(model: String, ratio: Int): Pair<Int, Int> =
-    (if (!sizeScalable(model) || sizeW <= 0 || sizeH <= 0) sizeOf(model, ratio) else fitArea(sizeW, sizeH, sizeCap(model))).let { if (model == "sdxl") sdxlFit(it) else it }
+    // 自定义比例：两个滑块各自独立，不按面积 cap 压另一个
+    if (ratio >= RATIOS.size && sizeW > 0 && sizeH > 0) sizeW to sizeH
+    else (if (!sizeScalable(model) || sizeW <= 0 || sizeH <= 0) sizeOf(model, ratio) else fitArea(sizeW, sizeH, sizeCap(model))).let { if (model == "sdxl") sdxlFit(it) else it }
 /** SDXL's engine pads each level's latent width to 32 (the picture's width to 256 at the top) and its attention holds at most 6144 tokens at
  *  the middle level (1024 x 1536's; 1216 x 832 padded to 128s broke on an 8 Gen 2): the height cut to fit */
 internal fun sdxlFit(s: Pair<Int, Int>): Pair<Int, Int> {
@@ -105,8 +108,9 @@ internal fun sdxlFit(s: Pair<Int, Int>): Pair<Int, Int> {
 internal fun sizeScalable(model: String) = model != "yue"
 
 internal fun MainActivity.generate(jobs: List<Job>) {
-    if (uiPreview) { status(tr(R.string.ui_preview_this_phone_cannot_run)); return }
-    if (models.installed(chip!!).none { it.isModel }) { status(tr(R.string.no_model_on_this_phone_yet_2)); return }
+    TrEngine.stopAll(Logs::add)   // 翻译进程若还活着，先停掉：它抢的是 CPU，生图要喂 NPU
+    if (uiPreview) { status(tr(R.string.ui_preview_this_phone_cannot_run)); ApiServer.finish(false, "UI preview build"); return }
+    if (models.installed(chip!!).none { it.isModel }) { status(tr(R.string.no_model_on_this_phone_yet_2)); ApiServer.finish(false, "no model installed"); return }
     val count = jobs.size
     running = true; stopRequested = false; graphView?.locked = true; Engine.abort(false)
     songs.pause()
@@ -143,13 +147,8 @@ internal fun MainActivity.generate(jobs: List<Job>) {
                 if (bat in 1..14) { Logs.add("stopped: battery $bat%")
                     status(tr(R.string.battery_at_stopped_charge_the, bat)); break }
                 val (prompt0, steps, seedIn, w, h) = jobs[k]
-                // a prompt in Korean, Japanese, Chinese or Russian goes to the model in English (Translator: PLaMo), once a run
-                val prompt = if (jobs[k].model == "yue" || Translator.lang(prompt0) == null) prompt0 else trDone.getOrPut(prompt0) {
-                    status(tr(R.string.translating_the_prompt_plamo))
-                    val en = Translator.translate(this, root, prompt0, Logs::add)?.also { trSource = prompt0; trText = it }
-                    // the tag models (Anima, SDXL): the translation's short items snapped to real Danbooru tags (TagSnap: EmbeddingGemma)
-                    if (en != null && (jobs[k].model == "anima" || jobs[k].model == "sdxl")) TagSnap.snap(root, en, Logs::add) else en ?: prompt0 }
-                if (prompt !== prompt0) Safety.refuse(prompt, jobs[k].model)?.let { Logs.add("translated prompt refused by the filter"); status(it); break }
+                // 不做自动翻译：prompt 就是输入框/译文框里的最终文本（翻译按按钮才发生，见 MainActivity 的 trBtn）
+                val prompt = prompt0
                 val seed = seedIn ?: (System.nanoTime() and 0x7FFFFFFFFFFFL)
                 lastSeed = seed; prefs.edit().putLong("last_seed", seed).apply()
                 val tRun = System.currentTimeMillis(); if (jobs[k].model != "yue") GenStats.start(this@generate)
@@ -251,9 +250,10 @@ internal fun MainActivity.generate(jobs: List<Job>) {
             Logs.add("ERROR ${e.stackTraceToString().take(3000)}")
             status(tr(R.string.error) + (e.message ?: e.javaClass.simpleName) + tr(R.string.nsettings_send_the_log))
         } finally {
+            ApiServer.finish(made > 0, null)   // mod: 接口任务在这里收尾
             agKept?.close(); Engine.dropBaked(); Engine.vdecDrop(); Logs.diagEnd(); GenStats.stop()
             GenService.stop(this, if (made > 0) tr(if (prefs.getBoolean("auto_save", false)) R.string.picture_s_saved else R.string.picture_s_ready, made) else null)
-            runOnUiThread { val then = afterRun; afterRun = null; if (made > 0 && !stopRequested) then?.let { ticker.post { it() } }
+            runOnUiThread { rootScroll?.post { rootScroll?.fullScroll(View.FOCUS_DOWN) }; val then = afterRun; afterRun = null; if (made > 0 && !stopRequested) then?.let { ticker.post { it() } }
                 running = false; graphView?.let { if (it.active != "upscale") { it.active = null; it.progress = -1f; it.locked = false } }; goBtn.text = tr(R.string.generate); bar.visibility = View.INVISIBLE; lockTv.visibility = View.GONE; window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 buttons(); showMemory() }
         }
@@ -542,6 +542,7 @@ internal fun MainActivity.deliver(bmp: Bitmap, prompt: String, name: String, met
         }
     }
     val f = keep(bmp, name, meta)
+    History.save(this, bmp, meta)   // 历史（与相册保存互不影响）
     blurred = null
     runOnUiThread { img.setImageBitmap(bmp); lastBitmap = bmp; lastFile = f; lastMeta = meta; addShot(f, meta); if (!running) buttons() }
     graphView?.let { it.picture = bmp; it.active = if (afterRun != null) "upscale" else null; it.progress = -1f }
@@ -574,6 +575,7 @@ internal fun MainActivity.keep(bmp: Bitmap, name: String, meta: String?): File {
     var f = File(dir, "$name.png"); var k = 2; while (f.exists()) f = File(dir, "${name}_${k++}.png")
     f.writeBytes(meta?.let { m -> PngMeta.withText(png, m) } ?: png)
     if (!(prefs.getBoolean("auto_save", false) && export(f) != null)) synchronized(pending) { pending.add(f) }
+    ApiServer.noteFile(f)   // mod: 8081 的 /generate 拿它当结果
     return f
 }
 

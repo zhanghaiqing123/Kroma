@@ -105,7 +105,13 @@ class Models(private val ctx: Context) {
         val u = filesOf(id, chip).firstOrNull { it.url.startsWith("https://") && "/resolve/main/" in it.url }?.url ?: return
         val base = u.substring(0, u.indexOf("/resolve/main/") + 14)
         (URL(viaMirror(base + "config.json")).openConnection() as HttpURLConnection).run { connectTimeout = 8000; readTimeout = 8000; responseCode; disconnect() } } }
-    private fun viaMirror(u: String) = if (hfMirror) u.replaceFirst("https://huggingface.co/", "https://hf-mirror.com/") else u
+    /** 自定义下载源：留空 = 官方（hfMirror 开关决定是否走 hf-mirror），否则把 huggingface.co 换成这里填的地址 */
+    private val dlBase get() = prefs.getString("dl_base", "")!!.trim().trimEnd('/')
+    private fun viaMirror(u: String): String {
+        val b = dlBase
+        if (b.isNotEmpty()) return u.replaceFirst("https://huggingface.co", b)
+        return if (hfMirror) u.replaceFirst("https://huggingface.co/", "https://hf-mirror.com/") else u
+    }
     /** Before a download: a pack whose chosen format is not the one on the phone loses the files the formats differ in (its block
      *  files and format.txt), so the new ones come down and no fp16 run reads a format.txt left from INT8 / Q8 / Q4. */
     fun applyFormats(ids: Set<String>) {
@@ -150,11 +156,24 @@ class Models(private val ctx: Context) {
 
     /** Reads the server's manifest and saves it; [offered] and [needed] answer from the saved copy. */
     fun fetchManifest() {
-        val text = (URL(viaMirror("$server/manifest.json")).openConnection() as HttpURLConnection).run {
-            connectTimeout = 15000; readTimeout = 30000
-            if (responseCode != 200) error("manifest.json: HTTP $responseCode")
-            inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+        // 先按当前源，失败再试 hf-mirror（或反过来），慢的源不至于让整个下载卡死
+        val candidates = listOf(
+            viaMirror("$server/manifest.json"),
+            "$server/manifest.json".replace("https://huggingface.co", "https://hf-mirror.com")
+        ).distinct()
+        var text = ""
+        var last: Exception? = null
+        for (u in candidates) {
+            try {
+                text = (URL(u).openConnection() as HttpURLConnection).run {
+                    connectTimeout = 15000; readTimeout = 30000
+                    if (responseCode != 200) error("manifest.json: HTTP $responseCode")
+                    inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+                }
+                break
+            } catch (e: Exception) { last = e; Logs.add("manifest: ${u.substringBefore("/manifest")} failed: ${e.message}") }
         }
+        if (text.isEmpty()) throw last ?: java.io.IOException("manifest.json: no source answered")
         if (!JSONObject(text).has("packs")) error("the model server's manifest is from an older layout")
         File(root, "manifest.json").writeText(text)
     }

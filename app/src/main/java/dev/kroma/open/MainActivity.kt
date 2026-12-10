@@ -21,6 +21,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -69,7 +70,14 @@ class MainActivity : Activity() {
     internal var graphImageNode = 0                     // the Start image node a picked picture goes to
     internal var yueLenBtn: View? = null                // YuE2: the song's length (a label and its chips)
     internal fun yueSeconds() = prefs.getInt("yue_seconds", 0)   // 0: as long as the song the model writes
-    internal val songs = Songs()                                 // YuE2's songs: the loaded one and its player (SongPlayer.kt)
+    internal val songs = Songs()
+    // 翻译：提示词框引用 + 翻译前的原文（“恢复原文”用）
+    internal var promptEtRef: android.widget.EditText? = null
+    internal var trBtnRef: android.widget.TextView? = null
+    internal var trOrigText: String? = null
+    internal fun updateTrBtn() { trBtnRef?.text = if (trOrigText != null) tr(R.string.tr_restore) else tr(R.string.translate) }
+    /** 把文本写进提示词框（翻译结果用） */
+    internal fun trSetText(s: String) { promptEtRef?.let { it.setText(s); it.setSelection(s.length) } }
     internal var imgStartBtn: Button? = null            // Krea 2 / Anima: img2img's start picture
     internal var denoiseBtn: View? = null               // and how much of it is redrawn
     /** the start picture(s) as small thumbnails under their button: what was picked is seen */
@@ -146,6 +154,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        instance = this                      // mod: the local API needs the screen's fields (prefs, models, generate)
+        ApiService.ensure(this)              // mod: keep 127.0.0.1:<api_port> answering in the background
+        if (prefs.getBoolean("api_overlay", false)) ApiOverlay.show(this)   // mod: 1x1 window kept from the last run
         Logs.init(this); Lang.load(this); models = Models(this)
         LoraBrowse.apiKey = prefs.getString("civitai_key", null)
         // debug builds only: a files/no_filter marker turns the prompt and picture checks off
@@ -168,28 +179,79 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------- small view helpers
-    internal val BG = Color.rgb(0x16, 0x17, 0x1B); internal val CARD = Color.rgb(0x1F, 0x21, 0x27); internal val FIELD = Color.rgb(0x2A, 0x2C, 0x33)
-    internal val INK = Color.rgb(0xEC, 0xEC, 0xF0); internal val MUTED = Color.rgb(0x9A, 0x9C, 0xA6); internal val ACCENT = Color.rgb(0xFA, 0x6F, 0x50)   // the icon's orange
+    // 深色 / 浅色两套（设置里切换；默认深色）
+    internal val light get() = prefs.getString("theme", "dark") == "light"
+    internal val BG get() = if (light) Color.rgb(0xF5, 0xF5, 0xF7) else Color.rgb(0x16, 0x17, 0x1B)
+    internal val CARD get() = if (light) Color.rgb(0xFF, 0xFF, 0xFF) else Color.rgb(0x1F, 0x21, 0x27)
+    internal val FIELD get() = if (light) Color.rgb(0xEA, 0xEA, 0xEE) else Color.rgb(0x2A, 0x2C, 0x33)
+    internal val INK get() = if (light) Color.rgb(0x1A, 0x1A, 0x1C) else Color.rgb(0xEC, 0xEC, 0xF0)
+    internal val MUTED get() = if (light) Color.rgb(0x6A, 0x6C, 0x76) else Color.rgb(0x9A, 0x9C, 0xA6)
+    internal val ACCENT = Color.rgb(0xFA, 0x6F, 0x50)   // the icon's orange
     internal fun round(color: Int, r: Int = 14) = android.graphics.drawable.GradientDrawable().apply { setColor(color); cornerRadius = px(r).toFloat() }
     internal fun stack(pad: Int, gap: Int, views: Array<out View>) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(px(pad), px(pad), px(pad), px(pad))
         views.forEachIndexed { i, v -> addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (i < views.size - 1) bottomMargin = px(gap) }) }
     }
     internal fun column(vararg views: View) = stack(18, 14, views)
+    /** 顶部的小按钮（历史 / 设置） */
+    internal fun smallTop(label: String, on: () -> Unit) = button(label, on).apply {
+        setTextSize(11f); minHeight = 0; minimumHeight = 0; setPadding(px(8), px(4), px(8), px(4))
+    }
+
     /** A rounded panel that groups related controls. */
     internal fun card(vararg views: View) = stack(16, 10, views).apply { background = round(CARD, 18) }
     /** One scroll view for the app's life: a new screen replaces what is in it (making a new one each time blanked the window for a
      *  frame -- a flicker on every switch -- and threw the scroll position away). The same screen rebuilt keeps its place. */
     internal var rootScroll: ScrollView? = null
+    internal var rootFrame: FrameLayout? = null
+    internal var bottomBar: LinearLayout? = null
     internal var shownKind = ""
     /** set just before [show] by a screen that is rebuilt in place (the main one), so it keeps its scroll position */
     internal var nextKind = ""
     internal fun show(content: View) {
         val kind = nextKind; nextKind = ""
-        val sv = rootScroll ?: ScrollView(this).apply { fitsSystemWindows = true; setBackgroundColor(BG) }.also { rootScroll = it; setContentView(it) }
+        val sv = rootScroll ?: ScrollView(this).apply { fitsSystemWindows = true }.also { rootScroll = it }
+        if (rootFrame == null) {
+            val frame = FrameLayout(this)
+            frame.addView(sv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            val bb = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(px(10), px(8), px(10), px(10))
+            }
+            frame.addView(bb, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+            rootFrame = frame; bottomBar = bb
+            setContentView(frame)
+        }
+        sv.setBackgroundColor(BG); bottomBar?.setBackgroundColor(BG); rootFrame?.setBackgroundColor(BG)
         val y = if (kind.isNotEmpty() && kind == shownKind) sv.scrollY else 0; shownKind = kind
-        sv.removeAllViews(); sv.addView(content)
+        sv.removeAllViews(); bottomBar?.removeAllViews()   // 先把生成按钮从底栏摘出来，再放进内容/底栏
+        if (kind == "main" && !nodeScreen) content.setPadding(content.paddingLeft, content.paddingTop, content.paddingRight, px(86))
+        sv.addView(content)
         if (y > 0) sv.post { sv.scrollTo(0, y) }
+        buildBottomBar(kind)
+    }
+
+    /** 底部固定栏（主界面）：提示词 / 图片 两个跳转 + 生成按钮；其他页面隐藏 */
+    private fun buildBottomBar(kind: String) {
+        val bb = bottomBar ?: return
+        bb.removeAllViews()
+        if (kind != "main" || nodeScreen) { bb.visibility = View.GONE; return }
+        bb.visibility = View.VISIBLE
+        fun jump(v: View) {
+            val sv = rootScroll ?: return
+            sv.post {
+                val a = IntArray(2); v.getLocationInWindow(a)
+                val b = IntArray(2); sv.getLocationInWindow(b)
+                sv.smoothScrollTo(0, (a[1] - b[1] + sv.scrollY - px(24)).coerceAtLeast(0))
+            }
+        }
+        val jumpPrompt = button(tr(R.string.jump_prompt)) { promptEtRef?.let { jump(it) } }
+        val jumpImage = button(tr(R.string.jump_image)) { if (this::img.isInitialized) jump(img) }
+        val list = listOf(jumpPrompt to 2f, jumpImage to 2f, goBtn to 6f)
+        for ((v, w) in list) {
+            v.setTextSize(10f); v.setAllCaps(false); v.minHeight = 0; v.minimumHeight = 0
+            bb.addView(v, LinearLayout.LayoutParams(0, px(44), w).apply { if (v !== jumpPrompt) marginStart = px(4) })
+        }
     }
     internal fun text(s: String, size: Float = 15f, bold: Boolean = false) = TextView(this).apply {
         text = s; textSize = size; setTextColor(INK); if (bold) setTypeface(typeface, Typeface.BOLD); setLineSpacing(0f, 1.2f)
@@ -260,6 +322,7 @@ class MainActivity : Activity() {
             primary(tr(R.string.download_models)) { setup() })
         val promptEt = EditText(this).apply { hint = tr(R.string.describe_the_picture_in_english); minLines = 4; gravity = Gravity.TOP
             setText(prefs.getString("prompt", "")); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE }
+        promptEtRef = promptEt
         // YuE2: the prompt box takes the style tags and this one the lyrics (with [Verse] / [Chorus] markers), shown only for it
         val lyricsEt = EditText(this).apply {
             hint = tr(R.string.lyrics_in_parts_marked_verse_chorus)
@@ -277,13 +340,7 @@ class MainActivity : Activity() {
         // of the chosen shape (the image rows a shape leaves unused carry text too, so it differs by ratio) less
         // the chat template's closing tokens: what is over it never reaches the picture.
         val lenTv = note("", 12f)
-        // the prompt's own translation on demand, before a run: the English the model will get, editable; tapped again, the original back
-        var trOrig: String? = null; var trBusy = false; var trSet = false
-        val trBtn = android.widget.TextView(this).apply {
-            textSize = 13f; setTextColor(ACCENT); setPadding(px(12), px(6), px(12), px(6)); visibility = View.GONE
-            background = ripple(android.graphics.drawable.GradientDrawable().apply { cornerRadius = px(14).toFloat(); setStroke(px(1), ACCENT) }) }
-        fun trLabel() { trBtn.text = if (trOrig != null) tr(R.string.original)
-                        else tr(R.string.translate) }
+
         var limit = 123
         val cfg = runCatching { File(models.bundle, "krea.txt").readText().trim().split(" ").filter { it.isNotEmpty() }.map { it.toInt() } }.getOrNull()
         val suffix = runCatching { org.json.JSONObject(File(models.root, "krea/template.json").readText()).getJSONArray("suffix").length() }.getOrDefault(5)
@@ -300,29 +357,10 @@ class MainActivity : Activity() {
                     lenTv.setTextColor(if (n <= limit) MUTED else ACCENT) } }
             } }
         promptEt.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(e: android.text.Editable?) { count()
-                if (!trSet) trOrig = null   // typed over: the translation's original no longer applies
-                trBtn.visibility = if (trOrig != null || prefs.getString("model", "") != "yue") View.VISIBLE else View.GONE; trLabel() }
+            override fun afterTextChanged(e: android.text.Editable?) { count() }
             override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
             override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {} })
         count()
-        trBtn.setOnClickListener {
-            if (trBusy || running) return@setOnClickListener
-            trOrig?.let { o -> trSet = true; promptEt.setText(o); promptEt.setSelection(o.length); trSet = false; trOrig = null; trLabel(); return@setOnClickListener }
-            val src = promptEt.text.toString(); val root = models.root
-            if (src.isBlank()) { status(tr(R.string.write_a_prompt_first)); return@setOnClickListener }
-            if (!Translator.present(root)) { status(tr(R.string.the_translation_model_is_not_installed)); return@setOnClickListener }
-            trBusy = true; trBtn.alpha = 0.5f; val model = prefs.getString("model", "") ?: ""
-            status(tr(R.string.translating_the_prompt_plamo))
-            Thread {
-                val en = runCatching { Translator.translate(this, root, src, Logs::add)?.let { if (model == "anima" || model == "sdxl") TagSnap.snap(root, it, Logs::add) else it } }.getOrNull()
-                runOnUiThread { trBusy = false; trBtn.alpha = 1f
-                    if (en == null) { status(tr(R.string.error) + "translation"); return@runOnUiThread }
-                    if (promptEt.text.toString() != src) return@runOnUiThread   // typed over meanwhile
-                    trSet = true; promptEt.setText(en); promptEt.setSelection(en.length); trSet = false; trOrig = src; trLabel(); trBtn.visibility = View.VISIBLE; status("") }
-            }.start()
-        }
-        trLabel(); trBtn.visibility = if (prefs.getString("model", "") != "yue") View.VISIBLE else View.GONE
         val stepsTv = text("")
         // 4..16; SDXL 4..30 (its base model is not a turbo model and wants about 25); advanced mode 4..50 (a fine-tune that is
         // not a turbo model wants about 30). The slider's max is set again as the model changes
@@ -357,7 +395,7 @@ class MainActivity : Activity() {
         // model's largest (sizeCap: 2048x2048, Krea 1024x1024) by taking the other side down when one goes up. A ratio chip fills both
         // with its preset. Every picture model's size can be changed (Anima's RoPE table is computed, SDXL goes through sdxlFit);
         // they are hidden only for YuE2 (sizeScalable)
-        fun sizeBar() = SeekBar(this).apply { max = (4096 - 256) / 64
+        fun sizeBar() = SeekBar(this).apply { max = (4096 - 256) / 64; isFocusable = false
             progressTintList = android.content.res.ColorStateList.valueOf(ACCENT); thumbTintList = android.content.res.ColorStateList.valueOf(ACCENT) }
         val sizeSb = sizeBar(); val sizeSbH = sizeBar()
         var sizeMoved: (() -> Unit)? = null
@@ -370,16 +408,28 @@ class MainActivity : Activity() {
         var steps64: List<Pair<Int, Int>> = emptyList()
         fun keepRatio(w: Int, h: Int) { lockR = w.toDouble() / h; prefs.edit().putFloat("lock_r", lockR.toFloat()).apply() }
         fun syncSizeBars() {
+            val custom = ratioNow() >= RATIOS.size
             val (w, h) = curSize(sizeModel, ratioNow())
-            if (locked) {
+            if (locked && !custom) {
                 if (lockR <= 0) keepRatio(w, h)
                 val preset = sizeOf(sizeModel, ratioNow())
                 steps64 = SizeLock.sizes(lockR, sizeCap(sizeModel), preset.takeIf { Math.abs(it.first.toDouble() / it.second / lockR - 1) < 0.001 },
                     if (sizeModel == "sdxl") { s -> sdxlFit(s) == s } else { _ -> true })
                 sizeSb.max = maxOf(0, steps64.size - 1); sizeSb.progress = SizeLock.nearest(steps64, w to h)
-            } else { sizeSb.max = (4096 - 256) / 64; sizeSb.progress = (w - 256) / 64; sizeSbH.progress = (h - 256) / 64 }
+            } else {
+                sizeSb.max = (2048 - 256) / 64; sizeSbH.max = (2048 - 256) / 64
+                sizeSb.progress = ((w - 256) / 64).coerceIn(0, sizeSb.max); sizeSbH.progress = ((h - 256) / 64).coerceIn(0, sizeSbH.max)
+            }
         }
         fun sizeMoved2(widthMoved: Boolean, v: Int) {
+            // 自定义模式（比例选「自定义」）或自由比例：两个滑块互不绑定，各自 256..2048 的 64 倍数
+            val custom = ratioNow() >= RATIOS.size
+            if (!locked || custom) {
+                if (widthMoved) sizeW = (256 + v * 64).coerceIn(256, 2048)
+                else sizeH = (256 + v * 64).coerceIn(256, 2048)
+                sizeW = (sizeW / 64 * 64).coerceIn(256, 2048); sizeH = (sizeH / 64 * 64).coerceIn(256, 2048)
+                syncSizeBars(); sizeMoved?.invoke(); return
+            }
             val cap = sizeCap(sizeModel); val cur = curSize(sizeModel, 0)
             var w = cur.first; var h = cur.second
             if (widthMoved) { w = 256 + v * 64; if (w.toDouble() * h > cap) h = ((cap / w) / 64).toInt() * 64 }
@@ -405,7 +455,7 @@ class MainActivity : Activity() {
         var modelId = installed.firstOrNull { it.id == prefs.getString("model", "") && usable(it) }?.id ?: installed.firstOrNull { usable(it) }?.id ?: installed.first().id
         // the prompt box holds a song's style for YuE2 and the picture's prompt for the image models: each kept apart, swapped as the model changes
         var textKey = promptKey(modelId)
-        trSet = true; promptEt.setText(prefs.getString(textKey, "")); trSet = false
+        promptEt.setText(prefs.getString(textKey, ""))
         // the first run, before any step count was chosen: the opened model's own usual one (the slider above was made before the model was known)
         stepsSb.max = stepCap(modelId)
         if (!prefs.contains("steps")) stepsSb.progress = ((when (modelId) { "klein", "klein9" -> 4; "anima" -> Advanced.TURBO.steps; "sdxl" -> 25; else -> 8 }) - 4).coerceIn(0, stepsSb.max)
@@ -418,7 +468,7 @@ class MainActivity : Activity() {
         fun refresh() {
             audioMode?.invoke(modelId == "yue")
             sizeModel = modelId
-            if (sizeScalable(modelId) && (sizeW <= 0 || sizeH <= 0)) { val p = sizeOf(modelId, ratioIdx); sizeW = p.first; sizeH = p.second }
+            if (sizeScalable(modelId) && (sizeW <= 0 || sizeH <= 0)) { val p = sizeOf(modelId, if (ratioIdx < RATIOS.size) ratioIdx else 0); sizeW = p.first; sizeH = p.second }
             val (w, h) = curSize(modelId, ratioIdx)
             sizeSb.visibility = if (sizeScalable(modelId)) View.VISIBLE else View.GONE; sizeSbH.visibility = if (locked) View.GONE else sizeSb.visibility
             if (sizeScalable(modelId)) syncSizeBars()
@@ -435,14 +485,13 @@ class MainActivity : Activity() {
             lyricsBox.visibility = if (modelId == "yue") View.VISIBLE else View.GONE
             songTitleBox.visibility = lyricsBox.visibility
             negBox?.visibility = if (modelId == "yue") View.GONE else View.VISIBLE
-            trBtn.visibility = if (modelId == "yue" && trOrig == null) View.GONE else View.VISIBLE      // songs are not translated
             promptEt.hint = if (modelId == "yue") tr(R.string.style_tags_e_g_pop_female)
                 else tr(R.string.describe_the_picture_in_english)
             if (this::memTv.isInitialized) memTv.visibility = if (modelId == "anima") View.VISIBLE else View.GONE
             val changed = loraModel != modelId
             promptKey(modelId).let { want -> if (want != textKey) {
                 prefs.edit().putString(textKey, promptEt.text.toString()).apply(); textKey = want
-                trOrig = null; trSet = true; promptEt.setText(prefs.getString(want, "")); trSet = false; trLabel() } }
+                promptEt.setText(prefs.getString(want, "")); updateTrBtn() } }
             loraModel = modelId; Advanced.kind = Advanced.kindOf(modelId); loraLabel()
             buttons()
             if (changed) { negEt?.let { e -> val n = Advanced.negative; if (e.text.toString() != n) e.setText(n) }; extRefill?.invoke() }
@@ -450,8 +499,10 @@ class MainActivity : Activity() {
             if (changed && modelId == "moss") MossText.warm(File(models.root, "moss_bundle/tok"))
             if (changed) warmHook?.invoke()
         }
-        val (ratioRow, ratioAt) = chips(RATIOS.map { it.first }, ratioIdx) { ratioIdx = it
-            if (sizeScalable(modelId)) { val p = sizeOf(modelId, it); sizeW = p.first; sizeH = p.second; prefs.edit().putInt("size_w", sizeW).putInt("size_h", sizeH).apply(); keepRatio(p.first, p.second) }
+        val (ratioRow, ratioAt) = chips(RATIOS.map { it.first } + tr(R.string.size_custom), ratioIdx, textSp = 10f) { it ->
+            ratioIdx = it
+            if (sizeScalable(modelId) && it < RATIOS.size) { val p = sizeOf(modelId, it); sizeW = p.first; sizeH = p.second; prefs.edit().putInt("size_w", sizeW).putInt("size_h", sizeH).apply(); keepRatio(p.first, p.second) }
+            else if (!sizeScalable(modelId)) { }
             refresh() }
         ratioNow = { ratioIdx }
         sizeMoved = { refresh() }
@@ -537,7 +588,8 @@ class MainActivity : Activity() {
             val model = installed[modelAt().coerceIn(0, installed.size - 1)]
             if (noModels) { status(tr(R.string.no_model_on_this_phone_yet_2)); return@primary }
             if (!usable(model)) { status(tr(R.string.no_model_to_draw_with_bring)); return@primary }       // VAE and encoders only, and no fine-tune
-            val style = promptEt.text.toString().trim(); val lyrics = lyricsEt.text.toString().trim()
+            val styleRaw = promptEt.text.toString().trim(); val lyrics = lyricsEt.text.toString().trim()
+            val style = styleRaw
             // YuE2 reads one text: the style, then the lyrics from their first [section] (Yue.split); lyrics without one get [Verse].
             // No lyrics: a song with no words, given as a section holding a comma (what people typed to get one; it runs, and makeSong
             // caps such a song at 2 minutes since the model rarely ends it)
@@ -546,7 +598,8 @@ class MainActivity : Activity() {
             if (prompt.isEmpty()) { status(if (model.id == "yue") tr(R.string.write_the_style_or_the_lyrics) else tr(R.string.write_a_prompt_first)); return@primary }
             Safety.refuse(prompt, modelId)?.let { Logs.add("prompt refused by the filter"); status(it); return@primary }
             if (model.id !in setOf("krea", "anima", "moss", "klein", "klein9", "sdxl", "yue")) { status(tr(R.string.is_not_runnable_in_this, model.name)); return@primary }
-            prefs.edit().putString(promptKey(model.id), style).putString("lyrics", lyrics).putInt("steps", steps()).putString("ratio_name", RATIOS[ratioAt()].first).putString("model", model.id).apply()
+            val ratioName = if (ratioAt() in RATIOS.indices) RATIOS[ratioAt()].first else "custom"
+            prefs.edit().putString(promptKey(model.id), styleRaw).putString("lyrics", lyrics).putInt("steps", steps()).putString("ratio_name", ratioName).putString("model", model.id).apply()
             val (w, h) = curSize(model.id, ratioAt())
             if (model.id == "anima" && !AnimaGen.accepts(File(models.root, "anima_bundle"), w, h)) { status(tr(R.string.ratio_not_available, model.name)); return@primary }
             val seed0 = seedEt.text.toString().toLongOrNull()
@@ -626,29 +679,36 @@ class MainActivity : Activity() {
         pendingSeed?.let { seedEt.setText(it.toString()); pendingSeed = null; seedLook() }
         if (!models.has("upscale", chip!!)) up.visibility = View.GONE
         statusTv.setTextColor(MUTED); lastBitmap?.let { img.setImageBitmap(it) }; refresh()
-        nextKind = "main"; show(column(*listOfNotNull(
-            line(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    addView(ImageView(this@MainActivity).apply { setImageDrawable(packageManager.getApplicationIcon(packageName)) }, LinearLayout.LayoutParams(px(34), px(34)).apply { marginEnd = px(10) })
-                    val title = text("Kroma", 24f, true); addView(title)
-                    // the advanced mode's badge beside the name, as long as the mode is on: its plate stands on the name's baseline
-                    // (the row centres its children, which left the badge floating above the letters)
-                    if (Advanced.on) Advanced.Badge(this@MainActivity).let { b ->
-                        addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            marginStart = px(6); gravity = Gravity.BOTTOM
-                            bottomMargin = (title.paint.fontMetrics.descent + title.paddingBottom - b.plateBelow()).toInt().coerceAtLeast(0)
-                        })
-                    } },
-                button(tr(R.string.settings)) { settings() }),
-            noModelPanel,
-            // the prompt box with its length counter in the bottom-left corner
-            *(if (nodeScreen) arrayOf(graphCard(installed.first { it.id == modelId }.id, promptEt.text.toString()), slimGo()) else arrayOf(
-            card(*listOfNotNull(modelRow, songTitleBox, android.widget.FrameLayout(this).apply {
-                addView(field(promptEt).apply { setPadding(paddingLeft, paddingTop, paddingRight, px(34)) })
-                addView(lenTv, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.BOTTOM).apply { leftMargin = px(14); bottomMargin = px(10) })
-                addView(trBtn, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.BOTTOM).apply { rightMargin = px(10); bottomMargin = px(6) })
-            }, lyricsBox, negBox).toTypedArray()),
-            card(stepsTv, stepsSb, line(field(seedEt), seedBtn), countRow, fromPicture, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, loraBtn!!, imgStartBtn!!, startThumbs!!, denoiseBtn!!, maskBtn!!, fitBtn!!, yueLenBtn!!))),
-            *(if (nodeScreen) listOfNotNull(extendedDrawer()) else listOfNotNull(goBtn, memTv, if (Advanced.on && Advanced.showHeat) line(statusTv, tempTv) else statusTv, bar, songBox, grid, img, lockTv, askTv, reportTv!!, pager, saveRow, upRow, saveAllBtn, extendedDrawer().takeIf { Advanced.on })).toTypedArray()).toTypedArray()))
+        nextKind = "main"
+        val topLine = line(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(ImageView(this@MainActivity).apply { setImageDrawable(packageManager.getApplicationIcon(packageName)) }, LinearLayout.LayoutParams(px(30), px(30)).apply { marginEnd = px(8) })
+                val title = text("Kroma", 22f, true); addView(title)
+                if (Advanced.on) Advanced.Badge(this@MainActivity).let { b ->
+                    addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginStart = px(6); gravity = Gravity.BOTTOM
+                        bottomMargin = (title.paint.fontMetrics.descent + title.paddingBottom - b.plateBelow()).toInt().coerceAtLeast(0)
+                    })
+                } },
+            smallTop(tr(R.string.history_title)) { historyDialog() },
+            smallTop(tr(R.string.settings)) { settings() })
+        if (nodeScreen) {
+            show(column(*listOfNotNull(topLine, noModelPanel,
+                graphCard(installed.first { it.id == modelId }.id, promptEt.text.toString()), slimGo(), extendedDrawer()
+            ).toTypedArray()))
+        } else {
+            show(column(*listOfNotNull(topLine, noModelPanel,
+                // v10 布局（回退 UI）：模型 + 提示词 + 翻译 + 负面
+                card(*listOfNotNull(modelRow, songTitleBox, FrameLayout(this).apply {
+                    addView(field(promptEt).apply { setPadding(paddingLeft, paddingTop, paddingRight, px(34)) })
+                    addView(lenTv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.BOTTOM).apply { leftMargin = px(14); bottomMargin = px(10) })
+                }, lyricsBox, translationCard(), negBox).toTypedArray()),
+                // 参数（单列，v10 原样）
+                card(stepsTv, stepsSb, line(field(seedEt), seedBtn), countRow, fromPicture, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, loraBtn!!, imgStartBtn!!, startThumbs!!, denoiseBtn!!, maskBtn!!, fitBtn!!, yueLenBtn!!),
+                // 生成按钮在底部固定栏
+                memTv, statusTv, tempTv, bar, songBox, grid, img, lockTv, askTv, reportTv!!, pager, saveRow, upRow, saveAllBtn,
+                extendedDrawer().takeIf { Advanced.on }
+            ).toTypedArray()))
+        }
         if (!prefs.contains("auto_save")) askSaveMode()
     }
 
@@ -679,12 +739,20 @@ class MainActivity : Activity() {
     private var idleAt = 0L
     override fun onResume() { super.onResume(); onScreen = true }
     override fun onPause() { super.onPause(); onScreen = false }
-    override fun onDestroy() { songs.onChange = null; songs.release(); super.onDestroy() }
+    override fun onDestroy() {
+        if (instance === this) instance = null   // mod
+        songs.onChange = null; songs.release(); super.onDestroy()
+    }
+
     internal val tick = object : Runnable {
         override fun run() {
             val heatOn = Advanced.on && Advanced.showHeat && this@MainActivity::tempTv.isInitialized
             if (running && this@MainActivity::bar.isInitialized) {
                 if (heatOn) tempTv.text = heat()
+                if (this@MainActivity::goBtn.isInitialized && !nodeScreen) {
+                    val d = ((System.currentTimeMillis() / 400) % 3).toInt()
+                    goBtn.text = tr(R.string.generating_progress, (stepNow + 1).coerceAtLeast(0), stepsNow.coerceAtLeast(0)) + "…" + ".".repeat(d)
+                }
             } else if (onScreen && android.os.SystemClock.uptimeMillis() - idleAt >= 2000) {
                 idleAt = android.os.SystemClock.uptimeMillis()
                 if (heatOn) tempTv.text = heat()
@@ -786,6 +854,9 @@ class MainActivity : Activity() {
     internal val saveBtnReady get() = ::saveBtn.isInitialized     /* for the files the activity is split into (isInitialized needs the class) */
 
     companion object {
+        /** 接口服务用：App 打开期间一直有值；null = 需要先打开一次 App */
+        @Volatile internal var instance: MainActivity? = null
+
         internal const val PICK_LORA = 41
         internal const val PICK_MODEL = 42
         internal const val PICK_META = 46

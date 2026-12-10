@@ -132,6 +132,68 @@ internal fun MainActivity.storageCard(): View {
         button(tr(R.string.int8_copy_of_a_downloaded_model)) { if (!running) pickI8Source() })
 }
 
+/** 本地 HTTP 接口的端口（默认 8081）：被别的 App 占用时改这里，保存后立即重启服务 */
+private fun MainActivity.apiPortDialog() {
+    val cur = prefs.getInt("api_port", ApiServer.DEFAULT_PORT)
+    val edit = android.widget.EditText(this).apply {
+        setText("$cur"); inputType = android.text.InputType.TYPE_CLASS_NUMBER; setSelection(text.length)
+    }
+    android.app.AlertDialog.Builder(this).setTitle(tr(R.string.api_port)).setMessage(tr(R.string.api_port_hint)).setView(edit)
+        .setPositiveButton("OK") { _, _ ->
+            val v = edit.text.toString().trim().toIntOrNull()
+            if (v == null || v !in 1024..65535) {
+                android.widget.Toast.makeText(this, "1024-65535", android.widget.Toast.LENGTH_SHORT).show(); return@setPositiveButton
+            }
+            prefs.edit().putInt("api_port", v).apply()
+            ApiServer.stop(); ApiServer.start(this)
+            android.widget.Toast.makeText(this, "127.0.0.1:$v", android.widget.Toast.LENGTH_SHORT).show()
+        }
+        .setNegativeButton(tr(R.string.cancel), null).show()
+}
+
+/** 模型下载源：官方 / hf-mirror / 自定义（自己的服务器、Cloudflare R2 等） */
+/** 外观：深色 / 浅色（只在这里切） */
+private fun MainActivity.themePicker() {
+    val dark = prefs.getString("theme", "dark") != "light"
+    android.app.AlertDialog.Builder(this).setTitle(tr(R.string.appearance))
+        .setSingleChoiceItems(arrayOf(tr(R.string.theme_dark), tr(R.string.theme_light)), if (dark) 0 else 1) { d, i ->
+            prefs.edit().putString("theme", if (i == 0) "dark" else "light").apply()
+            d.dismiss(); route()
+        }
+        .setNegativeButton(tr(R.string.cancel), null).show().also { it.setCanceledOnTouchOutside(false) }
+}
+
+private fun MainActivity.downloadSourceDialog() {
+    val p = prefs
+    val cur = p.getString("dl_base", "")!!.trim()
+    val edit = android.widget.EditText(this).apply {
+        hint = "https://huggingface.co"; setText(cur); setSingleLine()
+        inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI; setTextSize(13f)
+    }
+    val box = column(
+        note(tr(R.string.dl_source_hint), 12f),
+        button(tr(R.string.dl_source_official)) {
+            p.edit().putString("dl_base", "").putBoolean("hf_mirror", false).apply()
+            android.widget.Toast.makeText(this, tr(R.string.dl_saved), android.widget.Toast.LENGTH_SHORT).show()
+        },
+        button(tr(R.string.dl_source_hfmirror)) {
+            p.edit().putString("dl_base", "https://hf-mirror.com").putBoolean("hf_mirror", true).apply()
+            android.widget.Toast.makeText(this, tr(R.string.dl_saved), android.widget.Toast.LENGTH_SHORT).show()
+        },
+        note(tr(R.string.dl_source_custom), 12f),
+        field(edit)
+    )
+    android.app.AlertDialog.Builder(this)
+        .setTitle(tr(R.string.dl_source))
+        .setView(android.widget.ScrollView(this).apply { addView(box) })
+        .setPositiveButton(tr(R.string.save)) { _, _ ->
+            p.edit().putString("dl_base", edit.text.toString().trim().trimEnd('/')).apply()
+            android.widget.Toast.makeText(this, tr(R.string.dl_saved), android.widget.Toast.LENGTH_SHORT).show()
+        }
+        .setNegativeButton(tr(R.string.cancel), null)
+        .show()
+}
+
 internal fun MainActivity.settings() {
     var dlg: AlertDialog? = null
     // turning it on for the first time asks first (birth year and a confirmation): the switch stays off until that is done
@@ -163,11 +225,29 @@ internal fun MainActivity.settings() {
         setSpan(android.text.style.RelativeSizeSpan(0.8f), at, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         setSpan(android.text.style.ForegroundColorSpan(MUTED), at, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
+    // 1x1 overlay: keeps the process from being frozen in the background (the local API and a running generation)
+    val overlay = toggle(tr(R.string.api_overlay), prefs.getBoolean("api_overlay", false)) { want ->
+        prefs.edit().putBoolean("api_overlay", want).apply()
+        if (want) {
+            if (!android.provider.Settings.canDrawOverlays(this)) {
+                runCatching {
+                    startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:$packageName")))
+                }
+            } else ApiOverlay.show(this)
+        } else ApiOverlay.hide(this)
+        want
+    }
     // the switch and "send the log" together at the foot: they are used one after the other
     val box = column(*listOfNotNull(note(tr(R.string.language)), langRow, auto.view, adult.view.takeIf { BuildConfig.ADULT_OPTION }, adv.view,
         button(tr(R.string.models)) { if (!running) { dlg?.dismiss(); setup() } },
         button(tr(R.string.license_and_notices)) { notices() },
         note(tr(R.string.when_something_is_wrong)), diag.view,
+        button(tr(R.string.appearance)) { themePicker() },
+        button(tr(R.string.dl_source)) { downloadSourceDialog() },
+        button(tr(R.string.api_port)) { apiPortDialog() },
+        note(tr(R.string.api_port_hint)),
+        overlay.view,
         button(tr(R.string.send_the_log)) { bugReport() }).toTypedArray())
     // the app's version small and grey beside the title, to quote in a report (on the same baseline as "Settings")
     val title = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL

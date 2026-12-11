@@ -654,6 +654,13 @@ class MainActivity : Activity() {
         val ratioLine = line(note(tr(R.string.aspect_ratio)), sizeTv)
         val share = button(tr(R.string.share)) { shareLast() }
         val up = button(tr(R.string.upscale_2)) { upscale() }
+        // 常驻放大：开启后每张生成的图自动放大，端口也只返回放大后的图
+        val upAlways = button(if (prefs.getBoolean("upscale_always", false)) tr(R.string.upscale_always_on) else tr(R.string.upscale_always)) {
+            prefs.edit().putBoolean("upscale_always", !prefs.getBoolean("upscale_always", false)).apply()
+            route()
+        }.apply {
+            if (prefs.getBoolean("upscale_always", false)) { setTextColor(android.graphics.Color.WHITE); background = round(ACCENT, 14) }
+        }
         // the picture on screen as the next run's start image (img2img) or, for Klein, its reference: no trip through the gallery picker
         val reuse = button(tr(R.string.use_as_start)) {
             val f = lastFile ?: return@button
@@ -662,7 +669,7 @@ class MainActivity : Activity() {
                                 else tr(R.string.this_picture_is_the_start_image)) }
         }
         extraBtns = listOf(saveBtn, share, up, reuse); extraBtns.forEach { it.isEnabled = false }
-        val saveRow = row(saveBtn, share); val upRow = row(up, reuse)
+        val saveRow = row(saveBtn, share); val upRow = row(up, upAlways, reuse)
         audioMode = { on -> val v = if (on) View.GONE else View.VISIBLE
             stepsTv.visibility = v; stepsSb.visibility = v; ratioLine.visibility = v; ratioRow.visibility = v; lockSw.visibility = v
             sizeSb.visibility = if (on || !sizeScalable(modelId)) View.GONE else View.VISIBLE

@@ -541,8 +541,30 @@ internal fun MainActivity.deliver(bmp: Bitmap, prompt: String, name: String, met
             return false
         }
     }
-    val f = keep(bmp, name, meta)
-    History.save(this, bmp, meta)   // 历史（与相册保存互不影响）
+    var f = keep(bmp, name, meta)
+    val always = prefs.getBoolean("upscale_always", false) && model != "yue"
+    if (!always) History.save(this, bmp, meta)   // 常驻放大时只存放大图，历史里不会出现两张
+    // 常驻放大：同步做一次 2x，把结果当作本次的成品（历史、界面、端口都只看到放大图）
+    if (always) {
+        status(tr(R.string.upscaling_2x))
+        val upBmp = runCatching {
+            Upscale.esrgan2x(bmp, File(models.root, "onnx/esr"), { stopRequested }) { d, n ->
+                runOnUiThread { status(tr(R.string.upscaling, d, n)) }
+            }
+        }.getOrNull()
+        if (upBmp != null) {
+            val upMeta = runCatching {
+                org.json.JSONObject(meta).put("width", upBmp.width).put("height", upBmp.height)
+                    .put("upscaled_from_w", bmp.width).put("upscaled_from_h", bmp.height).toString()
+            }.getOrDefault(meta)
+            val upF = keep(upBmp, "kroma_x2_${System.currentTimeMillis() / 1000}", upMeta)
+            History.save(this, upBmp, upMeta)
+            ApiServer.noteFile(upF)   // 端口只返回放大图
+            runOnUiThread { img.setImageBitmap(upBmp); lastBitmap = upBmp; lastFile = upF; lastMeta = upMeta; addShot(upF, upMeta); if (!running) buttons() }
+            return true
+        }
+        History.save(this, bmp, meta)   // 放大失败：回退存原图
+    }
     blurred = null
     runOnUiThread { img.setImageBitmap(bmp); lastBitmap = bmp; lastFile = f; lastMeta = meta; addShot(f, meta); if (!running) buttons() }
     graphView?.let { it.picture = bmp; it.active = if (afterRun != null) "upscale" else null; it.progress = -1f }
@@ -659,8 +681,12 @@ internal fun MainActivity.upscale() {
         try {
             val up = Upscale.esrgan2x(src, File(models.root, "onnx/esr"), { stopRequested }) { d, n ->
                 runOnUiThread { bar.max = n; bar.progress = d }; graphView?.let { it.active = "upscale"; it.progress = d.toFloat() / n }; if (d == n || d % 10 == 0) status(tr(R.string.upscaling, d, n)) }
-            val f = keep(up, "kroma_x2_${System.currentTimeMillis() / 1000}", lastMeta)
-            runOnUiThread { img.setImageBitmap(up); lastBitmap = up; lastFile = f; addShot(f, lastMeta); buttons() }
+            val upMeta = runCatching {
+                org.json.JSONObject(lastMeta ?: "{}").put("width", up.width).put("height", up.height)
+                    .put("upscaled_from_w", src.width).put("upscaled_from_h", src.height).toString()
+            }.getOrNull()
+            val f = keep(up, "kroma_x2_${System.currentTimeMillis() / 1000}", upMeta)
+            runOnUiThread { img.setImageBitmap(up); lastBitmap = up; lastFile = f; lastMeta = upMeta; addShot(f, upMeta); buttons() }
             graphView?.let { it.picture = up; it.active = null; it.progress = -1f }
             status(tr(R.string.upscaled_to, up.width, up.height))
         } catch (e: InterruptedException) { status(tr(R.string.stopped))

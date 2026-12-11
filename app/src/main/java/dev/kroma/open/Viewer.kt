@@ -96,7 +96,12 @@ internal fun pictureInfo(meta: String?): String {
     val m = meta?.let { runCatching { org.json.JSONObject(it) }.getOrNull() } ?: return tr(R.string.no_information_for_this_picture)
     val out = ArrayList<String>()
     m.optString("model").takeIf { it.isNotEmpty() }?.let { out.add(it) }
-    val size = if (m.has("width")) "${m.optInt("width")}×${m.optInt("height")}" else null
+    val uw = m.optInt("upscaled_from_w", 0); val uh = m.optInt("upscaled_from_h", 0)
+    if (uw > 0) {
+        out.add("原始分辨率：${uw}×${uh}")
+        out.add("已放大，放大后的分辨率为：${m.optInt("width")}×${m.optInt("height")}")
+    }
+    val size = if (uw <= 0 && m.has("width")) "${m.optInt("width")}×${m.optInt("height")}" else null
     val steps = if (m.has("steps")) tr(R.string.info_d_steps).format(m.optInt("steps")) else null
     listOfNotNull(size, steps, m.optString("sampler").takeIf { it.isNotEmpty() }?.let { s -> s + (m.optString("scheduler").takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "") },
         if (m.has("cfg")) "CFG %.1f".format(m.optDouble("cfg")) else null).takeIf { it.isNotEmpty() }?.let { out.add(it.joinToString(" · ")) }

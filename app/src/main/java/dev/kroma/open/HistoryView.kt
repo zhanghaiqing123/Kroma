@@ -213,7 +213,12 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit) {
 internal fun historyInfo(m: JSONObject): String {
     val out = ArrayList<String>()
     m.optString("model").takeIf { it.isNotEmpty() }?.let { out.add(it) }
-    val size = if (m.has("width")) "${m.optInt("width")}×${m.optInt("height")}" else null
+    val uw = m.optInt("upscaled_from_w", 0); val uh = m.optInt("upscaled_from_h", 0)
+    if (uw > 0) {
+        out.add("原始分辨率：${uw}×${uh}")
+        out.add("已放大，放大后的分辨率为：${m.optInt("width")}×${m.optInt("height")}")
+    }
+    val size = if (uw <= 0 && m.has("width")) "${m.optInt("width")}×${m.optInt("height")}" else null
     val steps = if (m.has("steps")) "${m.optInt("steps")} 步" else null
     listOfNotNull(size, steps, m.optString("sampler").takeIf { it.isNotEmpty() }).takeIf { it.isNotEmpty() }?.let { out.add(it.joinToString(" · ")) }
     if (m.has("seed")) out.add("seed ${m.optLong("seed")}")

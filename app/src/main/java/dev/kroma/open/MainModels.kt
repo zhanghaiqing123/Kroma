@@ -73,7 +73,7 @@ internal fun MainActivity.modelPicker(installed: List<Models.Pack>, done: (Int, 
             if (position >= families.size) it.setOnClickListener { _ -> status(tr(R.string.s_the_fine_tunes_need_its).format(all[position], all[position])) }
         }
     }
-    styledDlg(AlertDialog.Builder(this).setTitle(tr(R.string.model))
+    styledDlg(AlertDialog.Builder(this).setCustomTitle(text(tr(R.string.model), 20f, true))
         .setAdapter(adapter) { _, f ->
             // a pack kept without its built-in model offers only the fine-tunes brought in for it (in any mode)
             val vs = installed.withIndex().filter { familyOf(it.value) == families[f] }.flatMap { (i, p) ->
@@ -83,8 +83,12 @@ internal fun MainActivity.modelPicker(installed: List<Models.Pack>, done: (Int, 
                 .distinctBy { installed[it.first].id to it.second }
             if (vs.isEmpty()) { status(tr(R.string.no_model_to_draw_with_bring)); return@setAdapter }
             if (vs.size == 1) { done(vs[0].first, vs[0].second); return@setAdapter }
-            styledDlg(AlertDialog.Builder(this).setTitle(families[f])
-                .setItems(vs.map { it.third }.toTypedArray()) { _, j -> done(vs[j].first, vs[j].second) })
+            val labels = vs.map { it.third }
+            val ad = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                    super.getView(position, convertView, parent).also { (it as TextView).setTextColor(INK) }
+            }
+            styledDlg(AlertDialog.Builder(this).setCustomTitle(text(families[f], 20f, true)).setAdapter(ad) { _, j -> done(vs[j].first, vs[j].second) })
         })
 }
 

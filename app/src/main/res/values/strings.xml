@@ -489,4 +489,7 @@
     <string name="importing_copying_the_file">"Copying the model into the app…"</string>
     <string name="hm_template">"Prompt template"</string>
     <string name="hm_current">"Current template"</string>
+    <string name="upscale_always">"Always 2×"</string>
+    <string name="upscale_always_on">"Always 2× (on)"</string>
+    <string name="upscaling_2x">"Upscaling 2×…"</string>
 </resources>

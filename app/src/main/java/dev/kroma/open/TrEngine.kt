@@ -169,8 +169,7 @@ object TrEngine {
             val proc = ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.to(File("/dev/null"))).start()
             val out = proc.inputStream.bufferedReader().readText()
             if (!proc.waitFor(120, TimeUnit.SECONDS)) { proc.destroyForcibly(); null }
-            else out.substringBefore("[end of text]").substringBefore("<|endoftext|>").substringBefore("<|assistant|>")
-                .replace("<br>", "\n").replace("<br/>", "\n").trim().takeIf { it.isNotEmpty() }
+            else cleanHmt(out).takeIf { it.isNotEmpty() }
         }.getOrNull().also { log("translation ${langOf(src)} -> en (Hy-MT3) ${System.currentTimeMillis() - t0} ms: ${it ?: "failed"}") }
     }
 
@@ -199,6 +198,16 @@ object TrEngine {
             if (code !in 200..299) { log("translation: cloud HTTP $code: ${txt.take(200)}"); null }
             else JSONObject(txt).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()
         }.getOrNull()?.takeIf { it.isNotEmpty() }.also { log("translation (cloud ${cloudModel(ctx)}) ${System.currentTimeMillis() - t0} ms: ${it ?: "failed"}") }
+    }
+
+    /** 混元的输出常带各种特殊 token 文本（<|endoftext|>、</td>、</startoftext>…）：截断 + 去掉所有 <...> 标签 */
+    private fun cleanHmt(out: String): String {
+        var t = out
+        for (stop in listOf("[end of text]", "<|endoftext|>", "<|assistant|>", "<|user|>", "<|startoftext|>", "</startoftext>", "</step>"))
+            t = t.substringBefore(stop)
+        t = t.replace("<br>", "\n").replace("<br/>", "\n")
+        t = t.replace(Regex("<[^<>]{1,80}>"), "")   // </td>、</step>、<|...|> 之类
+        return t.trim()
     }
 
     fun langOf(s: String): String {

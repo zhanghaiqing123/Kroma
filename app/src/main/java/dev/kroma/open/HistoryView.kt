@@ -23,7 +23,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.json.JSONObject
 
-/** 历史图片页：全部/收藏 + 模型/LoRA/端口 筛选 + 长按多选 */
+/** 历史图片页：全部/收藏 + 模型/LoRA/端口 筛选 + 长按多选；缩略图后台降采样，选中不重建列表 */
 internal fun MainActivity.historyDialog() {
     val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
     var favOnly = false
@@ -31,6 +31,7 @@ internal fun MainActivity.historyDialog() {
     var loraFilter = ""
     var apiOnly = false
     var selecting = false
+    var shown = 60
     val sel = LinkedHashSet<File>()
     val root = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setBackgroundColor(BG); fitsSystemWindows = true
@@ -38,7 +39,6 @@ internal fun MainActivity.historyDialog() {
     }
     var fill: () -> Unit = {}
 
-    // 顶部：标题 + 选择 / 关闭（小按钮）
     val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     val title = text(tr(R.string.history_title), 20f, true)
     head.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -46,7 +46,6 @@ internal fun MainActivity.historyDialog() {
     head.addView(smallBtn(tr(R.string.close)) { dlg.dismiss() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(6) })
     root.addView(head)
 
-    // 全部 / 收藏
     val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(8), 0, px(6)) }
     val allChip = chip(tr(R.string.history_all))
     val favChip = chip(tr(R.string.history_fav))
@@ -54,7 +53,6 @@ internal fun MainActivity.historyDialog() {
     row1.addView(favChip, LinearLayout.LayoutParams(0, px(30), 1f).apply { marginStart = px(6) })
     root.addView(row1)
 
-    // 模型 / LoRA / 端口
     val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, px(6)) }
     val modelChip = chip("")
     val loraChip = chip("")
@@ -76,19 +74,19 @@ internal fun MainActivity.historyDialog() {
         modelChip.text = tr(R.string.history_model) + "：" + (modelFilter.ifEmpty { tr(R.string.history_all) }) + " ▾"
         loraChip.text = "LoRA：" + (loraFilter.ifEmpty { tr(R.string.history_all) }) + " ▾"
     }
-    allChip.setOnClickListener { favOnly = false; paint(); fill() }
-    favChip.setOnClickListener { favOnly = true; paint(); fill() }
-    apiChip.setOnClickListener { apiOnly = !apiOnly; paint(); fill() }
+    allChip.setOnClickListener { favOnly = false; shown = 60; paint(); fill() }
+    favChip.setOnClickListener { favOnly = true; shown = 60; paint(); fill() }
+    apiChip.setOnClickListener { apiOnly = !apiOnly; shown = 60; paint(); fill() }
     modelChip.setOnClickListener {
         val names = listOf(tr(R.string.history_all)) + History.models(this)
-        AlertDialog.Builder(this).setTitle(tr(R.string.history_model)).setItems(names.toTypedArray()) { d, i ->
-            modelFilter = if (i == 0) "" else History.models(this)[i - 1]; d.dismiss(); paint(); fill()
+        AlertDialog.Builder(this).setTitle(tr(R.string.history_model)).setItems(names.toTypedArray()) { d, k ->
+            modelFilter = if (k == 0) "" else names[k]; d.dismiss(); shown = 60; paint(); fill()
         }.setNegativeButton(tr(R.string.cancel), null).show().also { it.setCanceledOnTouchOutside(false) }
     }
     loraChip.setOnClickListener {
         val names = listOf(tr(R.string.history_all)) + History.loras(this)
-        AlertDialog.Builder(this).setTitle("LoRA").setItems(names.toTypedArray()) { d, i ->
-            loraFilter = if (i == 0) "" else History.loras(this)[i - 1]; d.dismiss(); paint(); fill()
+        AlertDialog.Builder(this).setTitle("LoRA").setItems(names.toTypedArray()) { d, k ->
+            loraFilter = if (k == 0) "" else names[k]; d.dismiss(); shown = 60; paint(); fill()
         }.setNegativeButton(tr(R.string.cancel), null).show().also { it.setCanceledOnTouchOutside(false) }
     }
     paint()
@@ -98,27 +96,48 @@ internal fun MainActivity.historyDialog() {
         title.text = if (selecting) "${tr(R.string.history_selected)} ${sel.size}" else tr(R.string.history_title)
         bar.visibility = if (selecting) View.VISIBLE else View.GONE
         val files = History.list(this, if (favOnly) History.FAV else History.ALL, modelFilter, loraFilter, apiOnly)
-        if (files.isEmpty()) grid.addView(note(tr(R.string.history_empty), 13f).apply { setPadding(px(6), px(30), px(6), 0) })
-        else files.chunked(3).forEach { rowFiles ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            rowFiles.forEach { f ->
-                val on = sel.contains(f)
-                val iv = ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.CENTER_CROP
-                    setImageBitmap(BitmapFactory.decodeFile(f.path))
-                    setPadding(px(2), px(2), px(2), px(2))
-                    background = round(if (selecting && on) ACCENT else CARD, 10)
-                    setOnClickListener {
-                        if (selecting) { if (!sel.remove(f)) sel.add(f); fill() }
-                        else openHistoryFile(f) { fill() }
+        if (files.isEmpty()) {
+            grid.addView(note(tr(R.string.history_empty), 13f).apply { setPadding(px(6), px(30), px(6), 0) })
+        } else {
+            val cells = ArrayList<Pair<ImageView, File>>()
+            files.take(shown).chunked(3).forEach { rowFiles ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                rowFiles.forEach { f ->
+                    val on = sel.contains(f)
+                    val iv = ImageView(this).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        setPadding(px(2), px(2), px(2), px(2))
+                        background = round(if (selecting && on) ACCENT else CARD, 10)
+                        tag = f
+                        setOnClickListener {
+                            if (selecting) {
+                                if (!sel.remove(f)) sel.add(f)
+                                background = round(if (sel.contains(f)) ACCENT else CARD, 10)
+                                title.text = "${tr(R.string.history_selected)} ${sel.size}"
+                            } else openHistoryFile(f) { fill() }
+                        }
+                        setOnLongClickListener {
+                            if (!selecting) { selecting = true; sel.add(f) }
+                            fill(); true
+                        }
                     }
-                    setOnLongClickListener { if (!selecting) { selecting = true; sel.add(f) }; fill(); true }
+                    row.addView(iv, LinearLayout.LayoutParams(0, px(118), 1f).apply {
+                        marginStart = px(3); marginEnd = px(3); topMargin = px(3); bottomMargin = px(3)
+                    })
+                    cells.add(iv to f)
                 }
-                row.addView(iv, LinearLayout.LayoutParams(0, px(118), 1f).apply {
-                    marginStart = px(3); marginEnd = px(3); topMargin = px(3); bottomMargin = px(3)
-                })
+                grid.addView(row)
             }
-            grid.addView(row)
+            if (files.size > shown) {
+                grid.addView(button(tr(R.string.history_load_more) + " (${files.size - shown})") { shown += 60; fill() })
+            }
+            // 缩略图后台解码（降采样），主线程只负责贴图：图片多时进页面不再卡
+            Thread {
+                for ((iv, f) in cells) {
+                    val b = History.thumb(f) ?: continue
+                    runOnUiThread { if (iv.tag === f) iv.setImageBitmap(b) }
+                }
+            }.start()
         }
     }
 
@@ -130,26 +149,9 @@ internal fun MainActivity.historyDialog() {
     }
     val favBtn = act3(tr(R.string.history_fav)) { for (f in sel) History.setFav(f, true); selecting = false; sel.clear(); fill() }
     val delBtn = act3(tr(R.string.tr_delete_ok)) { for (f in sel) History.delete(f); selecting = false; sel.clear(); fill() }
-    val shareBtn = act3(tr(R.string.share)) {
-        val uris = ArrayList<Uri>()
-        for (f in sel) runCatching { uris.add(FileProvider.getUriForFile(this, "$packageName.share", f)) }
-        if (uris.isNotEmpty()) startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/png")
-            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
-        selecting = false; sel.clear(); fill()
-    }
-    val zipBtn = act3("ZIP") {
-        Thread {
-            val zip = File(cacheDir, "history_${System.currentTimeMillis()}.zip")
-            runCatching { ZipOutputStream(zip.outputStream()).use { z -> for (f in sel) { z.putNextEntry(ZipEntry(f.name)); z.write(f.readBytes()); z.closeEntry() } } }
-            runOnUiThread {
-                if (zip.isFile) runCatching {
-                    val u = FileProvider.getUriForFile(this, "$packageName.share", zip)
-                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
-                }
-                selecting = false; sel.clear(); fill()
-            }
-        }.start()
-    }
+    // 多选分享：打成 ZIP 再分享（ColorOS 的 chooser 对 SEND_MULTIPLE 经常不弹）
+    val shareBtn = act3(tr(R.string.share)) { shareZip(sel) { selecting = false; sel.clear(); fill() } }
+    val zipBtn = act3("ZIP") { shareZip(sel) { selecting = false; sel.clear(); fill() } }
     for ((i, v) in listOf(allBtn, favBtn, delBtn, shareBtn, zipBtn).withIndex()) {
         bar.addView(v, LinearLayout.LayoutParams(0, px(38), 1f).apply { if (i > 0) marginStart = px(5) })
     }
@@ -159,7 +161,27 @@ internal fun MainActivity.historyDialog() {
     fill()
 }
 
-/** 小按钮（历史页的筛选/操作都用它） */
+/** 把选中的图片打成 ZIP，用系统分享发出去 */
+private fun MainActivity.shareZip(files: Collection<File>, after: () -> Unit) {
+    if (files.isEmpty()) return
+    Thread {
+        val zip = File(cacheDir, "history_${System.currentTimeMillis()}.zip")
+        runCatching {
+            ZipOutputStream(zip.outputStream()).use { z ->
+                for (f in files) { z.putNextEntry(ZipEntry(f.name)); z.write(f.readBytes()); z.closeEntry() }
+            }
+        }
+        runOnUiThread {
+            if (zip.isFile) runCatching {
+                val u = FileProvider.getUriForFile(this, "$packageName.share", zip)
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/zip")
+                    .putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+            }
+            after()
+        }
+    }.start()
+}
+
 private fun MainActivity.smallBtn(label: String, on: () -> Unit): TextView = button(label) { on() }.apply {
     setTextSize(10f); minHeight = 0; minimumHeight = 0; setAllCaps(false); setPadding(px(6), px(4), px(6), px(4))
 }

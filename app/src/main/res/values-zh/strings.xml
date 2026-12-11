@@ -492,4 +492,5 @@
     <string name="upscale_always">"常驻放大"</string>
     <string name="upscale_always_on">"常驻放大 · 开"</string>
     <string name="upscaling_2x">"放大 2× 中…"</string>
+    <string name="history_load_more">"加载更多"</string>
 </resources>

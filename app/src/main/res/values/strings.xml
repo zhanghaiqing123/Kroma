@@ -492,4 +492,5 @@
     <string name="upscale_always">"Always 2×"</string>
     <string name="upscale_always_on">"Always 2× (on)"</string>
     <string name="upscaling_2x">"Upscaling 2×…"</string>
+    <string name="history_load_more">"Load more"</string>
 </resources>

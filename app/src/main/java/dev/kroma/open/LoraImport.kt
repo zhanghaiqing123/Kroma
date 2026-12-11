@@ -507,12 +507,16 @@ object LoraImport {
                 else -> skipped++
             }
         }
-        if (done == 0) { out.deleteRecursively(); error(UNSUPPORTED) }
+        if (done == 0) {
+            Logs.add("lora: no key matched; first keys: " + ts.keys.take(5).joinToString(" | "))
+            out.deleteRecursively(); error(UNSUPPORTED)
+        }
         File(out, "info.json").writeText(infoOf(src).put("source", src.name).put("pairs", done).put("skipped", skipped).toString())
         Result(done, skipped)
     }
 
-    private val MOSS_KEY = Regex("^(?:diffusion_model[.]|transformer[.])?layers[.]([0-9]+)[.]proj[.](q|k|v|qkv|o|ffn_gate|ffn_up|ffn_down|ffn_up_gate)$")
+    // ComfyUI 的点号写法（layers.0.proj.q）和 kohya 的下划线写法（lora_unet_layers_0_proj_q）都认
+    private val MOSS_KEY = Regex("^(?:lora_unet_|diffusion_model[.]|transformer[.])?layers[._]([0-9]+)[._]proj[._](q|k|v|qkv|o|ffn_gate|ffn_up|ffn_down|ffn_up_gate)$")
     /** plain pairs under the names the engine reads: layers.<i>.proj.<name>, ffn_up_gate's B split in two as the release's chunk(2) takes it */
     fun convertMoss(src: File, out: File): Result = RandomAccessFile(src, "r").use { raf ->
         val rd = Reader(raf); val ts = rd.ts; out.mkdirs(); var done = 0; var skipped = 0
@@ -528,7 +532,10 @@ object LoraImport {
                 for ((nm, part) in names.mapIndexed { j, nm -> nm to b.copyOfRange(j * part0, (j + 1) * part0) }) { write(File(out, "$name$nm.A.f16"), a); write(File(out, "$name$nm.B.f16"), part, scale); done++ }
             } else { rd.toHalf(ta, File(out, "$name$mod.A.f16")); rd.toHalf(tb, File(out, "$name$mod.B.f16"), scale); done++ }
         }
-        if (done == 0) { out.deleteRecursively(); error(UNSUPPORTED) }
+        if (done == 0) {
+            Logs.add("lora: no key matched; first keys: " + ts.keys.take(5).joinToString(" | "))
+            out.deleteRecursively(); error(UNSUPPORTED)
+        }
         File(out, "info.json").writeText(infoOf(src).put("source", src.name).put("pairs", done).put("skipped", skipped).toString())
         Result(done, skipped)
     }

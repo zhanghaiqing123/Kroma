@@ -34,6 +34,22 @@ object History {
     fun setFav(f: File, v: Boolean) { runCatching { jsonOf(f).writeText(meta(f).put("fav", v).toString()) } }
     fun delete(f: File) { f.delete(); jsonOf(f).delete() }
 
+
+    private val thumbs = object : android.util.LruCache<String, android.graphics.Bitmap>(120) { }
+
+    /** 历史列表的缩略图：按目标宽度降采样（图片多时不再整张解码） */
+    fun thumb(f: File, target: Int = 240): android.graphics.Bitmap? {
+        thumbs.get(f.path)?.let { return it }
+        return runCatching {
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(f.path, o)
+            var s = 1
+            while (o.outWidth / (s * 2) >= target) s *= 2
+            val o2 = android.graphics.BitmapFactory.Options().apply { inSampleSize = s }
+            android.graphics.BitmapFactory.decodeFile(f.path, o2)?.also { thumbs.put(f.path, it) }
+        }.getOrNull()
+    }
+
     fun list(ctx: Context, filter: Int = ALL, model: String = "", lora: String = "", apiOnly: Boolean = false): List<File> {
         val fs = dir(ctx).listFiles { _, n -> n.endsWith(".png") } ?: return emptyList()
         return fs.sortedByDescending { it.name }.filter { f ->

@@ -155,9 +155,9 @@ internal fun MainActivity.generate(jobs: List<Job>) {
                 Logs.add("gen ${jobs[k].model} ${w}x$h steps $steps seed $seed (${k + 1}/$count) · weights ${weightFmt(jobs[k].model)} · encoder ${models.teFmt(jobs[k].model)}" +
                     (Advanced.custom(jobs[k].model).takeIf { Custom.isFineTune(root, jobs[k].model) }?.let { " · fine-tune $it" } ?: "")); stepNow = -1; stepsNow = steps
                 if (jobs[k].model == "yue") { if (makeSong(root, prompt, seed, k, count, tRun)) made++; continue }
-                if (jobs[k].model == "klein" || jobs[k].model == "klein9") { if (makeKlein(root, qtok, prompt, steps, seed, w, h, k, count, tRun, jobs[k].loras, jobs[k].model)) made++; continue }
-                if (jobs[k].model == "sdxl") { if (makeSdxl(root, prompt, steps, seed, w, h, k, count, tRun, jobs[k].loras)) made++; continue }
-                if (jobs[k].model == "moss") { if (makeMoss(root, prompt, steps, seed, w, h, k, count, tRun, jobs[k].loras)) made++; continue }
+                if (jobs[k].model == "klein" || jobs[k].model == "klein9") { if (makeKlein(root, qtok, prompt, steps, seed, w, h, k, count, tRun, jobs[k].loras, jobs[k].model, jobs[k].tuning)) made++; continue }
+                if (jobs[k].model == "sdxl") { if (makeSdxl(root, prompt, steps, seed, w, h, k, count, tRun, jobs[k].loras, jobs[k].tuning)) made++; continue }
+                if (jobs[k].model == "moss") { if (makeMoss(root, prompt, steps, seed, w, h, k, count, tRun, jobs[k].loras, jobs[k].tuning)) made++; continue }
                 val anima = jobs[k].model == "anima"
                 val sel = jobs[k].loras.mapNotNull { (n, p) -> File(root, "lora/${jobs[k].model}/$n").takeIf { it.isDirectory }?.let { it to p } }
                 // one goes in as it is; several are first put side by side in one folder, their strengths folded in
@@ -218,8 +218,8 @@ internal fun MainActivity.generate(jobs: List<Job>) {
                 val from = if (init == null || (imgFit() && mask != null)) 0 else Math.round(steps * (100 - dn) / 100f).coerceIn(0, steps - 1)
                 if (init != null) Logs.add("img2img: change $dn%, from step ${from + 1}/$steps" + (if (mask != null) ", mask ${"%.0f".format(mask.average() * 100)}%" else "") + if (imgFit()) ", fit" else "")
                 run0 = from
-                val x = if (anima) ag!!.generate(prompt, qtok, steps, seed, preview, onUnit, Advanced.tuning("anima"), init, from, mask) { _, _ -> }
-                        else kg!!.generate(prompt, qtok, steps, seed, preview, onUnit, init, from, mask, Advanced.tuning("krea").takeIf { Advanced.on }) { _, _ -> }
+                val x = if (anima) ag!!.generate(prompt, qtok, steps, seed, preview, onUnit, jobs[k].tuning ?: Advanced.tuning("anima"), init, from, mask) { _, _ -> }
+                        else kg!!.generate(prompt, qtok, steps, seed, preview, onUnit, init, from, mask, jobs[k].tuning ?: Advanced.tuning("krea").takeIf { Advanced.on }) { _, _ -> }
                 val doneSteps = ag?.doneSteps ?: kg!!.doneSteps
                 // a stopped run keeps the denoised estimate once it is past half way; earlier it is still a blur
                 val xs = if (!stopRequested) x else (ag?.lastX0 ?: kg?.lastX0)?.takeIf { doneSteps * 2 >= steps }
@@ -231,7 +231,7 @@ internal fun MainActivity.generate(jobs: List<Job>) {
                     put("prompt", prompt); put("seed", seed); put("steps", if (stopRequested) doneSteps else steps); put("width", w); put("height", h)
                     if (lora != null) { put("lora", lora.name); put("lora_strength", pct.toDouble()) }
                     if (init != null) put("denoise", dn / 100.0)
-                    if (anima || Advanced.on) Advanced.tuning(if (anima) "anima" else "krea").let { t -> put("sampler", t.sampler); put("scheduler", t.scheduler); put("cfg", t.cfg); put("shift", t.shift)
+                    if (anima || Advanced.on || jobs[k].tuning != null) (jobs[k].tuning ?: Advanced.tuning(if (anima) "anima" else "krea")).let { t -> put("sampler", t.sampler); put("scheduler", t.scheduler); put("cfg", t.cfg); put("shift", t.shift)
                         if (t.usesCfg && t.negative.isNotEmpty()) put("negative", t.negative) }
                     Advanced.custom(jobs[k].model).takeIf { Custom.isFineTune(root, jobs[k].model) }?.let { put("finetune", it) }
                 }.toString()
@@ -261,7 +261,7 @@ internal fun MainActivity.generate(jobs: List<Job>) {
 }
 
 /** One FLUX.2 Klein picture (the built-in models are distilled to 4 steps, one pass; a fine-tune's CFG and negative from the extended settings). True when it was saved. */
-internal fun MainActivity.makeKlein(root: File, qtok: QwenTok, prompt: String, steps0: Int, seed: Long, w: Int, h: Int, k: Int, count: Int, tRun: Long, loras: List<Pair<String, Int>> = emptyList(), id: String = "klein"): Boolean {
+internal fun MainActivity.makeKlein(root: File, qtok: QwenTok, prompt: String, steps0: Int, seed: Long, w: Int, h: Int, k: Int, count: Int, tRun: Long, loras: List<Pair<String, Int>> = emptyList(), id: String = "klein", tuneOverride: Advanced.Tuning? = null): Boolean {
     val b = File(root, if (id == "klein9") "klein9_bundle" else "klein_bundle"); val gh = h / 16; val gw = w / 16; val steps = steps0; var t1 = 0L
     val vae = File(b, "vae").takeIf { it.isDirectory } ?: File(root, "moss_bundle/vae")
     runOnUiThread { bar.progress = 0; bar.isIndeterminate = true }
@@ -271,7 +271,7 @@ internal fun MainActivity.makeKlein(root: File, qtok: QwenTok, prompt: String, s
     val fineTune = Custom.isFineTune(root, id)
     // the extended settings (CFG, negative) only when a fine-tune draws: the built-in models are distilled (cfg 1, one pass, no negative)
     val kt = Advanced.KLEIN_TURBO
-    val tune = if (fineTune) Advanced.tuning(id) else Advanced.Tuning(kt.sampler, kt.scheduler, kt.shift.toDouble(), kt.cfg.toDouble(), "")
+    val tune = tuneOverride ?: if (fineTune) Advanced.tuning(id) else Advanced.Tuning(kt.sampler, kt.scheduler, kt.shift.toDouble(), kt.cfg.toDouble(), "")
     val x0 = KleinGen(custom ?: File(b, "engine")) { Logs.add(it) }.use { g ->
         val mine = loras.mapNotNull { (n, p) -> File(root, "lora/$id/$n").takeIf { it.isDirectory }?.let { it to p / 100f } }
         if (mine.isNotEmpty()) { g.loraSet = LoraSet.write(File(b, ".set.txt"), mine); Logs.add("lora " + mine.joinToString(", ") { "${it.first.name} ${(it.second * 100).toInt()}" }) }
@@ -318,8 +318,8 @@ internal fun MainActivity.makeKlein(root: File, qtok: QwenTok, prompt: String, s
  * One SDXL picture (SdxlGen: sdxl_bundle/): the text on the CPU, the UNet's Euler loop and the VAE on the DSP. Width 1024, the height from the
  * ratio; cfg 7, the slider's steps (SDXL's slider goes to 30 and starts at 25); the negative from the extended settings. True when saved.
  */
-internal fun MainActivity.makeSdxl(root: File, prompt: String, steps0: Int, seed: Long, w: Int, h0: Int, k: Int, count: Int, tRun: Long, loras: List<Pair<String, Int>> = emptyList()): Boolean {
-    val tune = Advanced.tuning("sdxl")      // the defaults (cfg 7) unless the extended settings are on
+internal fun MainActivity.makeSdxl(root: File, prompt: String, steps0: Int, seed: Long, w: Int, h0: Int, k: Int, count: Int, tRun: Long, loras: List<Pair<String, Int>> = emptyList(), tuneOverride: Advanced.Tuning? = null): Boolean {
+    val tune = tuneOverride ?: Advanced.tuning("sdxl")      // the defaults (cfg 7) unless the extended settings are on
     val h = h0; val steps = steps0; val cfg = tune.cfg.toFloat()   // any size in 64s (the engine pads a width that is not 1024's)
     val neg = tune.negative
     runOnUiThread { bar.progress = 0; bar.isIndeterminate = true }
@@ -387,13 +387,13 @@ internal fun MainActivity.makeSdxl(root: File, prompt: String, steps0: Int, seed
  * One MOSS-Image picture: moss_bundle/ holds engine/ (kconv's blocks; a converted fine-tune's in its place when one is chosen),
  * qte/ (the text encoder for the DSP), tok/, turbo8/ and turbo4/ (the turbo LoRAs), vae/. True when it was saved.
  */
-internal fun MainActivity.makeMoss(root: File, prompt: String, steps0: Int, seed: Long, w: Int, h: Int, k: Int, count: Int, tRun: Long, loras: List<Pair<String, Int>> = emptyList()): Boolean {
+internal fun MainActivity.makeMoss(root: File, prompt: String, steps0: Int, seed: Long, w: Int, h: Int, k: Int, count: Int, tRun: Long, loras: List<Pair<String, Int>> = emptyList(), tuneOverride: Advanced.Tuning? = null): Boolean {
     val b = File(root, "moss_bundle"); val eng = Custom.engineDir(root, "moss") ?: File(b, "engine")
     val gh = h / 16; val gw = w / 16; var t1 = 0L
     runOnUiThread { bar.progress = 0; bar.isIndeterminate = true }
     status(tr(R.string.preparing))
     // HaDeS-MOSS-Turbo (the default) or, chosen in extended mode, any shared sampler on the model as released
-    val tune0 = Advanced.tuning("moss"); val steps = steps0
+    val tune0 = tuneOverride ?: Advanced.tuning("moss"); val steps = steps0
     // HaDeS-MOSS-Turbo: its LoRA (moss_bundle/turbo8 or turbo4) and its fixed settings, euler / simple / shift 5 / CFG 1 (no negative)
     val turbo = tune0.sampler.startsWith("turbo")
     val turboDir = File(b, if (tune0.sampler == "turbo4") "turbo4" else "turbo8")

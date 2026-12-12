@@ -130,7 +130,8 @@ object ApiServer {
     private fun propsJson(): String {
         val act = MainActivity.instance ?: return "{\"error\":\"Kroma is not running\"}"
         val model = act.prefs.getString("model", "") ?: ""
-        return "{\"model\":\"$model\",\"steps\":${act.prefs.getInt("steps", 8)},\"width\":${act.sizeW},\"height\":${act.sizeH}}" 
+        val t = Advanced.tuning(Advanced.kindOf(model))
+        return "{\"model\":\"$model\",\"steps\":${act.prefs.getInt("steps", 8)},\"width\":${act.sizeW},\"height\":${act.sizeH},\"sampler\":\"${t.sampler}\",\"scheduler\":\"${t.scheduler}\",\"shift\":${t.shift},\"cfg\":${t.cfg}}" 
     }
 
     private fun generate(ctx: Context, out: BufferedOutputStream, body: ByteArray) {
@@ -198,7 +199,22 @@ object ApiServer {
         val w = if (w0 > 0) w0 else dw
         val h = if (h0 > 0) h0 else dh
         val seed = if (req.has("seed") && !req.isNull("seed")) req.optLong("seed") else null
-        return MainActivity.Job(req.optString("prompt", ""), steps, seed, w, h, model)
+        // Sampling override: only fields the caller actually sent, validated against the model's own lists;
+        // anything absent or invalid keeps the model's own settings, so prompt-only clients behave as before.
+        // Without this, a caller asking for e.g. MOSS turbo4/simple/shift5 silently got the built-in turbo8
+        // recipe at the request's steps -- the sampler/shift it asked for never reached the generator.
+        val kind = Advanced.kindOf(model)
+        val samplers = if (kind == "moss") Advanced.SAMPLERS_MOSS else Advanced.SAMPLERS
+        val sampler = req.optString("sampler", "").takeIf { it in samplers }
+        val schedulers = Sched.NAMES + if (kind == "krea") listOf("krea") else emptyList()
+        val scheduler = req.optString("scheduler", "").takeIf { it in schedulers }
+        val shift = req.optDouble("shift", Double.NaN).takeIf { it.isFinite() && it > 0 }?.coerceIn(0.5, 12.0)
+        val cfg = req.optDouble("cfg", Double.NaN).takeIf { it.isFinite() && it > 0 }?.coerceIn(1.0, 20.0)
+        val negative = req.optString("negative_prompt", "").ifEmpty { req.optString("negative", "") }.takeIf { it.isNotEmpty() }
+        val tuning = if (sampler == null && scheduler == null && shift == null && cfg == null && negative == null) null
+            else Advanced.tuning(kind).let { b -> Advanced.Tuning(sampler ?: b.sampler, scheduler ?: b.scheduler, shift ?: b.shift, cfg ?: b.cfg, negative ?: b.negative) }
+        if (tuning != null) Logs.add("api: sampling override for $model: $tuning")
+        return MainActivity.Job(req.optString("prompt", ""), steps, seed, w, h, model, tuning = tuning)
     }
 
     // ───────────────────────── 工具 ─────────────────────────

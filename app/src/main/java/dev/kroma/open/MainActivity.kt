@@ -784,7 +784,9 @@ class MainActivity : Activity() {
 
     /** One picture to make. seed null = a random one. */
     data class Job(val prompt: String, val steps: Int, val seed: Long?, val w: Int, val h: Int, val model: String = "krea",
-                   val loras: List<Pair<String, Int>> = emptyList())
+                   val loras: List<Pair<String, Int>> = emptyList(),
+                   /** per-job sampling override from the local API (ApiServer.buildJob); null = the model's own settings */
+                   val tuning: Advanced.Tuning? = null)
 
     internal var loraRefill: (() -> Unit)? = null
 

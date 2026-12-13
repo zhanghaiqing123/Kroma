@@ -11,8 +11,8 @@ android {
         applicationId "dev.kroma.open.hex"
         minSdk 31          // Build.SOC_MODEL (chip detection); every supported phone shipped with 13+
         targetSdk 34
-        versionCode 1130
-        versionName "0.11.0-hex.30"
+        versionCode 1138
+        versionName "0.11.0-hex.38"
         ndk { abiFilters 'arm64-v8a' }
     }
     // the release key: keystore.properties beside settings.gradle (storeFile, storePassword, keyAlias, keyPassword), never in the
@@ -75,7 +75,9 @@ android {
 }
 
 dependencies {
-    implementation 'androidx.core:core:1.13.1'   // FileProvider: sharing a picture or a bug report
+    implementation 'androidx.core:core:1.13.1'
+    implementation 'androidx.recyclerview:recyclerview:1.3.2'
+    implementation 'androidx.biometric:biometric:1.1.0'   // FileProvider: sharing a picture or a bug report
     // ONNX Runtime on the CPU: the content classifier, the tag matcher, Krea 2's small CPU parts and the upscaler's fallback
     implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.26.0'
     testImplementation 'junit:junit:4.13.2'

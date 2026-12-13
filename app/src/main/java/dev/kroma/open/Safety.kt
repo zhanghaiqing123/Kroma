@@ -89,6 +89,16 @@ object Safety {
 
     const val THRESHOLD = 0.5f
 
+    /** 相册分类的 NSFW 阈值（用户可调，0.05–0.95）；生成时的过滤仍用固定的 THRESHOLD */
+    fun albumThreshold(ctx: android.content.Context): Float =
+        p(ctx).getFloat("nsfw_album_threshold", 0.5f).coerceIn(0.05f, 0.95f)
+
+    fun setAlbumThreshold(ctx: android.content.Context, v: Float) {
+        p(ctx).edit().putFloat("nsfw_album_threshold", v.coerceIn(0.05f, 0.95f)).apply()
+    }
+
+    private fun p(ctx: android.content.Context) = ctx.getSharedPreferences("kroma", android.content.Context.MODE_PRIVATE)
+
     /** A heavy box blur at 1/24 scale: nothing of the picture's content survives, only its colours. */
     fun blur(bmp: Bitmap): Bitmap {
         val w = maxOf(2, bmp.width / 24); val h = maxOf(2, bmp.height / 24)

@@ -28,6 +28,10 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
+import java.net.HttpURLConnection
+import java.net.URL
+import android.graphics.BitmapFactory
 import androidx.core.content.FileProvider
 import java.io.File
 import kotlin.concurrent.thread
@@ -239,7 +243,52 @@ internal fun MainActivity.settings() {
         want
     }
     // the switch and "send the log" together at the foot: they are used one after the other
+    // 隐私相册：指纹优先，密码兜底。开启不需要验证，关闭要验证
+    val privOn = toggle(tr(R.string.priv_album), PrivateAlbum.enabled(this)) { want ->
+        if (want) {
+            if (!PrivateAlbum.hasPin(this)) PrivateAlbum.setPinDialog(this) { PrivateAlbum.setEnabled(this, true) }
+            else PrivateAlbum.setEnabled(this, true)
+            PrivateAlbum.enabled(this)
+        } else {
+            // 关闭要先验证
+            PrivateAlbum.askAuth(this) { PrivateAlbum.setEnabled(this, false) }
+            PrivateAlbum.enabled(this)
+        }
+    }
+    val privPin = button(tr(R.string.priv_set_pin)) { PrivateAlbum.changePinDialog(this) { } }
+    // NSFW 分类要密码进入：开启不需要验证，关闭要验证
+    val nsfwLock = toggle(tr(R.string.nsfw_lock), PrivateAlbum.nsfwLock(this)) { want ->
+        if (want) { PrivateAlbum.setNsfwLock(this, true); true }
+        else { PrivateAlbum.askAuth(this) { PrivateAlbum.setNsfwLock(this, false) }; PrivateAlbum.nsfwLock(this) }
+    }
+    // NSFW 图片只在 NSFW 分类可见：开启不需要验证，关闭要验证
+    val nsfwOnly = toggle(tr(R.string.nsfw_only), PrivateAlbum.nsfwOnly(this)) { want ->
+        if (want) { PrivateAlbum.setNsfwOnly(this, true); true }
+        else { PrivateAlbum.askAuth(this) { PrivateAlbum.setNsfwOnly(this, false) }; PrivateAlbum.nsfwOnly(this) }
+    }
+    val privRow = column(note(tr(R.string.priv_album_hint)), privOn.view, privPin).apply { setPadding(0, px(8), 0, 0) }
+    val nsfwRow = column(note(tr(R.string.nsfw_hint)), nsfwLock.view, nsfwOnly.view).apply { setPadding(0, px(8), 0, 0) }
+    // 相册分类（CLIP）：扫描并分类，识别写实/动漫/3D/NSFW
+    val classify = button(tr(R.string.cls_scan)) { classifyAlbum() }
+    // NSFW 分类阈值：0.05–0.95，默认 0.5。只影响相册分类，不影响生成时的过滤
+    val thTv = note(tr(R.string.cls_threshold).format((Safety.albumThreshold(this) * 100).toInt()), 13f)
+    val thSb = android.widget.SeekBar(this).apply {
+        max = 90; progress = ((Safety.albumThreshold(this@settings) - 0.05f) / 0.9f * 90).toInt().coerceIn(0, 90)
+        progressTintList = android.content.res.ColorStateList.valueOf(ACCENT); thumbTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+        setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(b: android.widget.SeekBar?, v: Int, u: Boolean) {
+                val th = 0.05f + v / 90f * 0.9f
+                thTv.text = tr(R.string.cls_threshold).format((th * 100).toInt())
+            }
+            override fun onStartTrackingTouch(b: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(b: android.widget.SeekBar?) {
+                b?.let { Safety.setAlbumThreshold(this@settings, 0.05f + it.progress / 90f * 0.9f) }
+            }
+        })
+    }
+    val clsRow = column(note(tr(R.string.cls_hint)), classify, thTv, thSb).apply { setPadding(0, px(8), 0, 0) }
     val box = column(*listOfNotNull(note(tr(R.string.language)), langRow, auto.view, adult.view.takeIf { BuildConfig.ADULT_OPTION }, adv.view,
+        privRow, nsfwRow, clsRow,
         button(tr(R.string.models)) { if (!running) { dlg?.dismiss(); setup() } },
         button(tr(R.string.license_and_notices)) { notices() },
         note(tr(R.string.when_something_is_wrong)), diag.view,
@@ -487,4 +536,90 @@ internal fun MainActivity.applyPictureMeta(text: String) {
     Logs.add("picture settings read: " + got.joinToString())
     route()
     status(tr(R.string.settings_read_from_the_picture_s).format(got.joinToString(", ")))
+}
+
+/** 扫描并分类相册：CLIP 识别写实/动漫/3D，NSFW 用 App 自带的检测器 */
+fun MainActivity.classifyAlbum() {
+    val root = models.root
+    val clip = ClipClassifier.modelFile(root)
+    if (!clip.isFile) {
+        AlertDialog.Builder(this).setTitle(tr(R.string.cls_scan)).setMessage(tr(R.string.cls_need_model))
+            .setPositiveButton(tr(R.string.cls_download)) { _, _ -> downloadClipModel() }
+            .setNegativeButton(tr(R.string.cancel), null).show()
+        return
+    }
+    val files = History.all(this).filter { AlbumClassify.category(it).isEmpty() }
+    if (files.isEmpty()) { Toast.makeText(this, tr(R.string.cls_none), Toast.LENGTH_SHORT).show(); return }
+    val nsfwModel = File(root, "onnx/nsfw.onnx")
+    var stop = false
+    val dlg = AlertDialog.Builder(this).setTitle(tr(R.string.cls_scanning)).setMessage("0 / ${files.size}")
+        .setCancelable(false).setNegativeButton(tr(R.string.cancel)) { _, _ -> stop = true }.show()
+    var done = 0
+    thread {
+        for ((i, f) in files.withIndex()) {
+            if (stop) break
+            val bmp = runCatching { BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 }) }.getOrNull()
+            if (bmp != null) {
+                var cat = AlbumClassify.NONE
+                if (nsfwModel.isFile) {
+                    val p = runCatching { Safety.nsfw(root, bmp) }.getOrDefault(0f)
+                    if (p >= Safety.albumThreshold(this)) cat = AlbumClassify.NSFW
+                }
+                if (cat == AlbumClassify.NONE) {
+                    val r = runCatching { ClipClassifier.classify(this, root, bmp) }.getOrNull()
+                    if (r != null) cat = r.first
+                }
+                if (cat != AlbumClassify.NONE) { AlbumClassify.setCategory(f, cat); done++ }
+            }
+            val d = i + 1
+            runOnUiThread { dlg.setMessage("${d} / ${files.size}") }
+        }
+        runOnUiThread {
+            dlg.dismiss()
+            AlertDialog.Builder(this).setTitle(tr(R.string.cls_done)).setMessage(tr(R.string.cls_done_msg).format(done, files.size))
+                .setPositiveButton(tr(R.string.cls_move)) { _, _ -> moveCategorized() }
+                .setNegativeButton(tr(R.string.cancel), null).show()
+        }
+    }
+}
+
+/** 把已分类的图片移进分类文件夹 */
+fun MainActivity.moveCategorized() {
+    val root = History.dir(this)          // 分类文件夹在历史目录里，不在模型目录
+    var n = 0
+    for (f in History.all(this)) {
+        val cat = AlbumClassify.category(f)
+        if (cat.isNotEmpty() && AlbumClassify.moveTo(f, cat, root)) n++
+    }
+    History.invalidate()
+    Toast.makeText(this, tr(R.string.cls_moved).format(n), Toast.LENGTH_SHORT).show()
+}
+
+/** 下载 CLIP 图像编码器（只需一次） */
+fun MainActivity.downloadClipModel() {
+    val dst = ClipClassifier.modelFile(models.root)
+    dst.parentFile?.mkdirs()
+    val tmp = File(dst.parentFile, "clip-vision.part")
+    val urls = listOf(
+        "https://huggingface.co/Xenova/clip-vit-base-patch16/resolve/main/onnx/vision_model_quantized.onnx",
+        "https://hf-mirror.com/Xenova/clip-vit-base-patch16/resolve/main/onnx/vision_model_quantized.onnx"
+    )
+    thread {
+        var ok = false
+        for (u in urls) {
+            val have = if (tmp.isFile) tmp.length() else 0L
+            try {
+                val c = (URL(u).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 30000; readTimeout = 120000; instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Kroma"); if (have > 0) setRequestProperty("Range", "bytes=$have-")
+                }
+                if (c.responseCode !in 200..299) continue
+                val append = c.responseCode == 206 && have > 0
+                if (!append) tmp.delete()
+                c.inputStream.use { ins -> java.io.FileOutputStream(tmp, append).use { out -> ins.copyTo(out, 1 shl 20) } }
+                if (tmp.length() > 50_000_000) { tmp.renameTo(dst); ok = true; break }
+            } catch (e: Exception) { Logs.add("clip download: ${e.message}") }
+        }
+        runOnUiThread { Toast.makeText(this, if (ok) tr(R.string.cls_model_ok) else tr(R.string.cls_model_fail), Toast.LENGTH_LONG).show() }
+    }
 }

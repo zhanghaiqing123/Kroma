@@ -523,7 +523,11 @@ class MainActivity : Activity() {
             val v = c.ifEmpty { versionOf(m) }; modelBtn.text = if (v.isEmpty()) familyOf(m) else familyOf(m) + "  ·  " + v }
         modelBtn.setOnClickListener {
             if (running) return@setOnClickListener
+            val oldKind = Advanced.kindOf(modelId)
+            val keepSteps = steps()
             modelPicker(installed) { i, custom ->
+                val newId = installed[i].id
+                val sameKind = Advanced.kindOf(newId) == oldKind
                 modelIdx = i; modelId = installed[i].id
                 // outside the extended mode only the INT8 copy is a choice: picking the built-in one leaves an extended-mode fine-tune chosen
                 val i8 = { n: String -> Custom.list(models.root, modelId).any { it.name == n && it.i8copy } }
@@ -538,7 +542,10 @@ class MainActivity : Activity() {
                     modelId == "sdxl" -> 25
                     else -> 8
                 }
-                stepsSb.max = stepCap(modelId); stepsSb.progress = (usual - 4).coerceIn(0, stepsSb.max); prefs.edit().putInt("steps", stepsSb.progress + 4).apply()   // kept now: a restart before the next picture opens the model with its own steps, not the last model's
+                stepsSb.max = stepCap(modelId)
+                // 同类型模型之间切换（MOSS↔MOSS、Anima↔Anima…）保留当前步数，不重置成默认值
+                stepsSb.progress = ((if (sameKind) keepSteps - 4 else usual - 4)).coerceIn(0, stepsSb.max)
+                prefs.edit().putInt("steps", stepsSb.progress + 4).apply()
                 modelLabel(); refresh(); extRefill?.invoke()
             }
         }

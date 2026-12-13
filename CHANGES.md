@@ -1,5 +1,42 @@
 # Changes in this fork
 
+## v0.11.0-hex.38
+
+- **Album NSFW threshold**: a slider in Settings (5-95 %, default 50 %) controls the NSFW decision when classifying the album. The filter at generation time keeps its own fixed threshold.
+
+## v0.11.0-hex.37
+
+- **Album classification folders fixed**: categorized pictures move into `history/写实`, `history/动漫`, `history/3D`, `history/NSFW` (an earlier build wrongly used the model directory). Pictures misplaced there are moved back into the history automatically when the history page opens.
+- The history list cache notices files moving between the category folders.
+
+## v0.11.0-hex.36
+
+- **Private album**: fingerprint first, PIN as a fallback; every entry into the private album asks again (no "verified for this session" state).
+- Changing the PIN verifies the old one first; setting a PIN shows it in plain text and asks twice against typos.
+- **NSFW switches**: "ask before the NSFW category" and "NSFW pictures only in the NSFW category". Turning either *off* asks for fingerprint/PIN; turning them on does not.
+
+## v0.11.0-hex.35
+
+- Fixed a crash when opening the history (index out of bounds while painting the category chips).
+
+## v0.11.0-hex.34
+
+- **Album classification**: CLIP zero-shot recognition of photorealistic / anime / 3D, NSFW by the app's own detector; categories go into the picture's metadata and can be moved into category folders in one tap. The CLIP image encoder (~83 MB) is downloaded on demand; the text embeddings (3x512 floats) ship in the assets.
+- Manual "set category" in the picture preview; category filter chips in the history (all / 写实 / 动漫 / 3D / NSFW / uncategorized).
+- Same-family model switches (MOSS to MOSS, Anima to Anima, ...) keep the current steps instead of resetting them.
+
+## v0.11.0-hex.33
+
+- Fixed steps accumulating on every model switch (4-8-12...) and the empty history grid (adapter not attached).
+
+## v0.11.0-hex.32
+
+- The history grid is a RecyclerView now: item recycling, no full-screen flicker on multi-select/delete, paged at 60 with a "load more" button.
+
+## v0.11.0-hex.31
+
+- The model picker filters by model family (MOSS-Image / Anima / Krea 2 ...) and the history carries a `model_id` so old and new records both group correctly.
+
 ## v0.11.0-hex.30
 
 - **History performance**: thumbnails are decoded downsampled in the background (240 px target, LruCache), the list is paged (60 per page, "Load more"); multi-select no longer rebuilds the grid on every tap (only the tapped cell's background and the count change).

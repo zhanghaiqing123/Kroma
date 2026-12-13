@@ -227,7 +227,7 @@ internal fun MainActivity.generate(jobs: List<Job>) {
                 status(tr(R.string.decoding)); graphView?.let { it.active = "vae"; it.progress = -1f }
                 val bmp = KreaGen.decode(root, xs, h / 8, w / 8)
                 val meta = org.json.JSONObject().apply {
-                    put("model", modelName(chip!!, jobs[k].model, weightFmt(jobs[k].model))); put("app", "Kroma"); put("ai_generated", true)
+                    put("model", modelName(chip!!, jobs[k].model, weightFmt(jobs[k].model))); put("model_id", jobs[k].model); put("app", "Kroma"); put("ai_generated", true)
                     put("prompt", prompt); put("seed", seed); put("steps", if (stopRequested) doneSteps else steps); put("width", w); put("height", h)
                     if (lora != null) { put("lora", lora.name); put("lora_strength", pct.toDouble()) }
                     if (init != null) put("denoise", dn / 100.0)
@@ -303,7 +303,7 @@ internal fun MainActivity.makeKlein(root: File, qtok: QwenTok, prompt: String, s
     val tVae = System.currentTimeMillis()
     val bmp = MossGen.decode(x0, gh, gw, vae).also { Logs.add("  vae ${System.currentTimeMillis() - tVae}ms") }
     val meta = org.json.JSONObject().apply {
-        put("model", modelName(chip!!, id, weightFmt(id))); put("app", "Kroma"); put("ai_generated", true)
+        put("model", modelName(chip!!, id, weightFmt(id))); put("model_id", id); put("app", "Kroma"); put("ai_generated", true)
         put("prompt", prompt); put("seed", seed); put("steps", steps); put("width", w); put("height", h)
         if (tune.usesCfg) { put("cfg", tune.cfg); if (tune.negative.isNotEmpty()) put("negative", tune.negative) }
         if (fineTune) Advanced.custom(id).takeIf { it.isNotEmpty() }?.let { put("finetune", it) }
@@ -374,7 +374,7 @@ internal fun MainActivity.makeSdxl(root: File, prompt: String, steps0: Int, seed
     val tVae = System.currentTimeMillis()
     val bmp = g.decode(z, h, w).also { Logs.add("  vae ${System.currentTimeMillis() - tVae}ms") }
     val meta = org.json.JSONObject().apply {
-        put("model", modelName(chip!!, "sdxl", weightFmt("sdxl"))); put("app", "Kroma"); put("ai_generated", true)
+        put("model", modelName(chip!!, "sdxl", weightFmt("sdxl"))); put("model_id", "sdxl"); put("app", "Kroma"); put("ai_generated", true)
         put("prompt", prompt); put("seed", seed); put("steps", steps); put("cfg", cfg); put("width", w); put("height", h); if (neg.isNotEmpty()) put("negative", neg)
     }.toString()
     if (!deliver(bmp, prompt, "kroma_$seed", meta, "sdxl")) return false
@@ -429,7 +429,7 @@ internal fun MainActivity.makeMoss(root: File, prompt: String, steps0: Int, seed
     val tVae = System.currentTimeMillis()
     val bmp = MossGen.decode(x0, gh, gw, File(b, "vae")).also { Logs.add("  vae ${System.currentTimeMillis() - tVae}ms") }
     val meta = org.json.JSONObject().apply {
-        put("model", modelName(chip!!, "moss", weightFmt("moss"))); put("app", "Kroma"); put("ai_generated", true)
+        put("model", modelName(chip!!, "moss", weightFmt("moss"))); put("model_id", "moss"); put("app", "Kroma"); put("ai_generated", true)
         put("prompt", prompt); put("seed", seed); put("steps", steps); put("width", w); put("height", h)
         Advanced.custom("moss").takeIf { Custom.isFineTune(root, "moss") }?.let { put("finetune", it) }
     }.toString()

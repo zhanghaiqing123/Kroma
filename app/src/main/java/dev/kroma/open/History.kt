@@ -16,6 +16,13 @@ object History {
     const val API = 2
 
     fun dir(ctx: Context): File = File(ctx.filesDir, "history").apply { mkdirs() }
+    /** 所有历史（含分类子目录里的），按时间倒序 */
+    fun allRecursive(ctx: Context): List<File> {
+        val out = ArrayList<File>()
+        fun walk(d: File) { d.listFiles { f -> f.isDirectory }?.forEach { walk(it) }; d.listFiles { _, n -> n.endsWith(".png") }?.forEach { out.add(it) } }
+        walk(dir(ctx))
+        return out.sortedByDescending { it.name }
+    }
     private fun jsonOf(png: File) = File(png.parentFile, png.nameWithoutExtension + ".json")
 
     fun save(ctx: Context, bmp: Bitmap, meta: String?): File? = runCatching {
@@ -29,7 +36,7 @@ object History {
         png
     }.getOrNull()
 
-    fun meta(f: File): JSONObject = runCatching { JSONObject(jsonOf(f).readText()) }.getOrDefault(JSONObject())
+    fun meta(f: File): JSONObject = metaCache.get(f.path) ?: runCatching { JSONObject(jsonOf(f).readText()) }.getOrDefault(JSONObject()).also { metaCache.put(f.path, it) }
     fun fav(f: File) = meta(f).optBoolean("fav", false)
     fun setFav(f: File, v: Boolean) { runCatching { jsonOf(f).writeText(meta(f).put("fav", v).toString()) } }
     fun delete(f: File) { f.delete(); jsonOf(f).delete() }
@@ -50,13 +57,44 @@ object History {
         }.getOrNull()
     }
 
-    fun list(ctx: Context, filter: Int = ALL, model: String = "", lora: String = "", apiOnly: Boolean = false): List<File> {
-        val fs = dir(ctx).listFiles { _, n -> n.endsWith(".png") } ?: return emptyList()
-        return fs.sortedByDescending { it.name }.filter { f ->
+    private var cache: List<File>? = null
+    private var cacheStamp = -1L
+    private val metaCache = object : android.util.LruCache<String, JSONObject>(400) { }
+    fun invalidate() { cache = null; metaCache.evictAll() }
+
+    /** 目录里的全部历史（按时间倒序）；目录有增删才重扫（分类子目录也算） */
+    fun all(ctx: Context): List<File> {
+        val stamp = stampOf(dir(ctx))
+        val c = cache
+        if (c != null && stamp == cacheStamp) return c
+        val out = allRecursive(ctx)
+        cache = out; cacheStamp = stamp
+        return out
+    }
+
+    /** 目录和它的子目录里最新的时间戳：文件移进/移出分类文件夹也能被发现 */
+    private fun stampOf(d: File): Long {
+        var t = d.lastModified()
+        d.listFiles { f -> f.isDirectory }?.forEach { sd -> val m = sd.lastModified(); if (m > t) t = m }
+        return t
+    }
+
+    fun list(ctx: Context, filter: Int = ALL, model: String = "", lora: String = "", apiOnly: Boolean = false, includePrivate: Boolean = false, onlyPrivate: Boolean = false, category: String = "", uncategorized: Boolean = false): List<File> {
+        // NSFW 只在 NSFW 分类可见（隐私相册不受限制）
+        val nsfwOnly = PrivateAlbum.nsfwOnly(ctx) && category != AlbumClassify.NSFW && !onlyPrivate
+        return all(ctx).filter { f ->
             if (filter == FAV && !fav(f)) return@filter false
             val m = meta(f)
+            if (!includePrivate && m.optBoolean("private", false)) return@filter false
+            if (onlyPrivate && !m.optBoolean("private", false)) return@filter false
+            if (uncategorized && m.optString("category", "").isNotEmpty()) return@filter false
+            if (category.isNotEmpty() && m.optString("category", "") != category) return@filter false
+            if (nsfwOnly && m.optString("category", "") == AlbumClassify.NSFW) return@filter false
             if (apiOnly && m.optString("source") != "api") return@filter false
-            if (model.isNotEmpty() && m.optString("model") != model) return@filter false
+            if (model.isNotEmpty()) {
+                // 按家族筛（MOSS / Anima / Krea…）：同家族的不同模型都算命中
+                if (familyOfMeta(m) != model) return@filter false
+            }
             if (lora.isNotEmpty()) {
                 val arr = m.optJSONArray("loras") ?: return@filter false
                 var hit = false
@@ -67,8 +105,51 @@ object History {
         }
     }
 
-    /** 历史里出现过的模型 / LoRA（给筛选下拉用） */
-    fun models(ctx: Context): List<String> = list(ctx).mapNotNull { meta(it).optString("model").takeIf { s -> s.isNotEmpty() } }.distinct().sorted()
+    /**
+     * 早期版本把分类后的图片移到了模型目录（models.root/写实 等），这里搬回历史目录。
+     * 只搬名字像时间戳的 .png（历史里的图都是 <毫秒>.png），不动别的文件。
+     */
+    fun repairMisplaced(ctx: Context, modelsRoot: File) {
+        val hist = dir(ctx)
+        var n = 0
+        for (name in listOf("写实", "动漫", "3D", "NSFW")) {
+            val d = File(modelsRoot, name)
+            val files = d.listFiles { _, fn -> fn.endsWith(".png") } ?: continue
+            for (f in files) {
+                if (!f.nameWithoutExtension.all { it.isDigit() }) continue
+                val dst = File(hist, f.name)
+                val ok = runCatching {
+                    if (f.renameTo(dst)) {
+                        File(d, f.nameWithoutExtension + ".json").renameTo(File(hist, f.nameWithoutExtension + ".json"))
+                        true
+                    } else {
+                        f.copyTo(dst, overwrite = true); f.delete()
+                        File(d, f.nameWithoutExtension + ".json").copyTo(File(hist, f.nameWithoutExtension + ".json"), overwrite = true)
+                        File(d, f.nameWithoutExtension + ".json").delete(); true
+                    }
+                }.getOrDefault(false)
+                if (ok) n++
+            }
+            runCatching { d.deleteRecursively() }
+        }
+        if (n > 0) invalidate()
+    }
+
+    /** 模型 id 归到家族（Krea 2 / Anima / MOSS-Image…） */
+    fun familyOfId(id: String): String = ModelKind.of(id)?.family ?: id
+
+    /** 一条历史的家族：新的用 model_id，旧记录从显示名里认出来 */
+    fun familyOfMeta(m: JSONObject): String {
+        val id = m.optString("model_id", "")
+        if (id.isNotEmpty()) return familyOfId(id)
+        val s = m.optString("model", "")
+        if (s.isEmpty()) return ""
+        ModelKind.entries.firstOrNull { s.startsWith(it.full) || s.startsWith(it.family) }?.let { return it.family }
+        return s.substringBefore(" (")
+    }
+
+    /** 历史里出现过的模型家族（给筛选下拉用） */
+    fun modelFamilies(ctx: Context): List<String> = all(ctx).map { familyOfMeta(meta(it)) }.filter { it.isNotEmpty() }.distinct().sorted()
 
     fun loras(ctx: Context): List<String> {
         val out = LinkedHashSet<String>()

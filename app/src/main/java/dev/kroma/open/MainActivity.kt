@@ -379,9 +379,13 @@ class MainActivity : Activity() {
                 val t = tok ?: runCatching { QwenTok(File(models.root, "tok")) }.getOrNull()?.also { tok = it } ?: return@execute
                 val n = t.encode(text).size
                 runOnUiThread { if (promptEt.text.toString() == text) {
-                    lenTv.text = if (n <= limit) tr(R.string.length, n, limit)
-                                 else tr(R.string.length_too_long_the_end, n, limit)
-                    lenTv.setTextColor(if (n <= limit) MUTED else ACCENT) } }
+                    // 不设上限：≤500 绿（最优区间）、≤1000 黄（可用，变慢）、>1000 红（很慢，慎用）
+                    lenTv.text = tr(R.string.length, n, limit)
+                    lenTv.setTextColor(when {
+                        n <= limit -> MUTED
+                        n <= 1000 -> 0xFFB58A2B.toInt()   // 琥珀黄
+                        else -> ACCENT
+                    }) } }
             } }
         promptEt.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(e: android.text.Editable?) { count() }
@@ -436,7 +440,7 @@ class MainActivity : Activity() {
         var ratioNow: () -> Int = { 0 }
         var steps64: List<Pair<Int, Int>> = emptyList()
         fun keepRatio(w: Int, h: Int) { lockR = w.toDouble() / h; prefs.edit().putFloat("lock_r", lockR.toFloat()).apply() }
-        fun syncSizeBars() {
+        fun syncSizeBars(skip: SeekBar? = null) {
             val custom = ratioNow() >= RATIOS.size
             val (w, h) = curSize(sizeModel, ratioNow())
             if (locked && !custom) {
@@ -444,32 +448,38 @@ class MainActivity : Activity() {
                 val preset = sizeOf(sizeModel, ratioNow())
                 steps64 = SizeLock.sizes(lockR, sizeCap(sizeModel), preset.takeIf { Math.abs(it.first.toDouble() / it.second / lockR - 1) < 0.001 },
                     if (sizeModel == "sdxl") { s -> sdxlFit(s) == s } else { _ -> true })
-                sizeSb.max = maxOf(0, steps64.size - 1); sizeSb.progress = SizeLock.nearest(steps64, w to h)
+                if (sizeSb !== skip) { sizeSb.max = maxOf(0, steps64.size - 1); sizeSb.progress = SizeLock.nearest(steps64, w to h) }
             } else {
-                sizeSb.max = (2048 - 256) / 64; sizeSbH.max = (2048 - 256) / 64
-                sizeSb.progress = ((w - 256) / 64).coerceIn(0, sizeSb.max); sizeSbH.progress = ((h - 256) / 64).coerceIn(0, sizeSbH.max)
+                if (sizeSb !== skip) { sizeSb.max = (2048 - 256) / 64; sizeSb.progress = ((w - 256) / 64).coerceIn(0, sizeSb.max) }
+                if (sizeSbH !== skip) { sizeSbH.max = (2048 - 256) / 64; sizeSbH.progress = ((h - 256) / 64).coerceIn(0, sizeSbH.max) }
             }
         }
-        fun sizeMoved2(widthMoved: Boolean, v: Int) {
+        /** 拖动中的轻量更新：只改尺寸标签，不跑全量 refresh（全量里的 setText/visibility 会引起滚动跳动） */
+        fun sizeLabel() {
+            val (w, h) = curSize(sizeModel, ratioNow())
+            val t = if (sizeModel == "yue") tr(R.string.a_song_style_above_lyrics_below) else "$w×$h"
+            if (sizeTv.text.toString() != t) sizeTv.text = t
+        }
+        fun sizeMoved2(widthMoved: Boolean, v: Int, dragging: SeekBar?) {
             // 自定义模式（比例选「自定义」）或自由比例：两个滑块互不绑定，各自 256..2048 的 64 倍数
             val custom = ratioNow() >= RATIOS.size
             if (!locked || custom) {
                 if (widthMoved) sizeW = (256 + v * 64).coerceIn(256, 2048)
                 else sizeH = (256 + v * 64).coerceIn(256, 2048)
                 sizeW = (sizeW / 64 * 64).coerceIn(256, 2048); sizeH = (sizeH / 64 * 64).coerceIn(256, 2048)
-                syncSizeBars(); sizeMoved?.invoke(); return
+                syncSizeBars(dragging); sizeLabel(); return
             }
             val cap = sizeCap(sizeModel); val cur = curSize(sizeModel, 0)
             var w = cur.first; var h = cur.second
             if (widthMoved) { w = 256 + v * 64; if (w.toDouble() * h > cap) h = ((cap / w) / 64).toInt() * 64 }
             else { h = 256 + v * 64; if (w.toDouble() * h > cap) w = ((cap / h) / 64).toInt() * 64 }
             sizeW = w.coerceAtLeast(256); sizeH = h.coerceAtLeast(256)
-            syncSizeBars(); sizeMoved?.invoke()
+            syncSizeBars(dragging); sizeLabel()
         }
         for ((sb, isW) in listOf(sizeSb to true, sizeSbH to false)) sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(b: SeekBar?, v: Int, u: Boolean) { if (!u) return
-                if (!locked) sizeMoved2(isW, v)
-                else steps64.getOrNull(v)?.let { if (it.first != sizeW || it.second != sizeH) { sizeW = it.first; sizeH = it.second; sizeMoved?.invoke() } } }
+                if (!locked) sizeMoved2(isW, v, b)
+                else steps64.getOrNull(v)?.let { if (it.first != sizeW || it.second != sizeH) { sizeW = it.first; sizeH = it.second; sizeLabel() } } }
             override fun onStartTrackingTouch(b: SeekBar?) {}
             override fun onStopTrackingTouch(b: SeekBar?) { prefs.edit().putInt("size_w", sizeW).putInt("size_h", sizeH).apply() } })
         // the models on this phone, always shown: with one it simply says which model draws
@@ -536,7 +546,7 @@ class MainActivity : Activity() {
             else if (!sizeScalable(modelId)) { }
             refresh() }
         ratioNow = { ratioIdx }
-        sizeMoved = { refresh() }
+        sizeMoved = { sizeLabel() }   // 拖动中只需更新标签；比例切换走 refresh()
         val lockSw = toggle(tr(R.string.opt_lock_ratio), locked) { want ->
             locked = want; prefs.edit().putBoolean("lock_ratio", want).apply()
             if (want) { val (w, h) = curSize(sizeModel, ratioIdx); keepRatio(w, h) }

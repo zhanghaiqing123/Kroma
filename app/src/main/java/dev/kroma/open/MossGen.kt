@@ -215,7 +215,9 @@ class MossGen(private val dir: File, private val log: (String) -> Unit = {}) : A
         val n = gh * gw; val useCfg = cfg > 1.0001f && negHidden != null
         var t0 = System.currentTimeMillis()
         val txt = refine(hidden, t, gh, gw); val ntxt = if (useCfg) refine(negHidden!!, negT, gh, gw) else null
-        log("  text refiner · ${(System.currentTimeMillis() - t0) / 1000.0}s")
+        val refMs = System.currentTimeMillis() - t0
+        GenStats.stage("refiner", refMs)
+        log("  text refiner · ${refMs / 1000.0}s")
         val l = rows(n + maxOf(t, if (useCfg) negT else 0))
         val rng = java.util.Random(seed)
         val x = FloatArray(C * n) { (rng.nextGaussian() * sig[0]).toFloat() }
@@ -259,12 +261,14 @@ object MossText {
     }
     fun ids(dir: File, prompt: String): IntArray = MossGen.promptIds(tokenizer(dir), prompt)
     /** the encoder's output for [ids] (the same ids and folder as last time: the kept one) */
-    fun hidden(qteDir: File, ids: IntArray, log: (String) -> Unit = {}): Pair<FloatArray, Int> {
+    fun hidden(qteDir: File, ids: IntArray, log: (String) -> Unit = {}, onProgress: ((Int, Int) -> Unit)? = null): Pair<FloatArray, Int> {
         val key = qteDir.absolutePath + ":" + ids.joinToString(",")
         synchronized(this) { if (key == lastKey) last?.let { log("  text encoder: the same prompt, kept"); return it to ids.size } }
         val t0 = System.currentTimeMillis()
-        val h = (Engine.openQte(qteDir) ?: error("the text encoder could not open $qteDir")).use { it.encode(ids) }
-        log("  text encoder: ${ids.size} tokens · ${(System.currentTimeMillis() - t0) / 1000.0}s")
+        val h = (Engine.openQte(qteDir) ?: error("the text encoder could not open $qteDir")).use { it.encode(ids) { d, n -> onProgress?.invoke(d, n) } }
+        val teMs = System.currentTimeMillis() - t0
+        GenStats.stage("te", teMs); GenStats.stage("te_tokens", ids.size.toLong())
+        log("  text encoder: ${ids.size} tokens · ${teMs / 1000.0}s")
         synchronized(this) { lastKey = key; last = h }
         return h to ids.size
     }

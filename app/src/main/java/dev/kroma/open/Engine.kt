@@ -402,9 +402,9 @@ class Engine private constructor(private var h: Long) : AutoCloseable {
 
     /** MOSS-Image's text encoder: token ids -> the last hidden state [T x 4096]; [layers] gets the layers done (0..32) while it runs */
     class Qte internal constructor(private var h: Long) : AutoCloseable {
-        fun encode(ids: IntArray, layers: (Int) -> Unit = {}): FloatArray {
+        fun encode(ids: IntArray, layers: (Int, Int) -> Unit = { _, _ -> }): FloatArray {
             val out = FloatArray(ids.size * 4096)
-            val r = withProgress({ nQteProgress(h) }, 32, layers) { nQteEncode(h, ids, out) }
+            val r = withProgress({ nQteProgress(h) }, 32, { d -> layers(d, 32) }) { nQteEncode(h, ids, out) }
             if (r != 0) error("text encoder failed ($r)"); return out
         }
         override fun close() { if (h != 0L) { nQteClose(h); h = 0L } }

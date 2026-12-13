@@ -18,6 +18,16 @@ object GenStats {
     @Volatile private var gen = 0
     private val temps = ArrayList<Float>()
 
+    /** 阶段计时（毫秒）：文本编码 / 文本 refiner；生图步与 VAE 由各 make* 在收尾时补 */
+    @Volatile var teMs = 0L
+    @Volatile var refinerMs = 0L
+    @Volatile var teTokens = 0
+    fun stage(kind: String, ms: Long) { synchronized(this) {
+        if (kind == "te") teMs = ms
+        if (kind == "refiner") refinerMs = ms
+        if (kind == "te_tokens") teTokens = ms.toInt()
+    } }
+
     private fun battery(ctx: Context): Float? =
         ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)
             ?.takeIf { it > 0 }?.let { it / 10f }
@@ -47,6 +57,9 @@ object GenStats {
         val all = synchronized(temps) { ArrayList(temps).also { l -> end?.let { l.add(it) } } }
         return JSONObject().apply {
             put("seconds", (System.currentTimeMillis() - t0) / 1000.0)
+            if (teMs > 0) put("text_encoder_s", Math.round(teMs / 100.0) / 10.0)
+            if (refinerMs > 0) put("refiner_s", Math.round(refinerMs / 100.0) / 10.0)
+            if (teTokens > 0) put("prompt_tokens", teTokens)
             if (all.isNotEmpty()) {
                 put("battery_start_c", all.first().toDouble()); put("battery_end_c", all.last().toDouble())
                 put("battery_avg_c", Math.round(all.average() * 10) / 10.0)

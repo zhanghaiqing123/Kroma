@@ -468,8 +468,11 @@ internal fun MainActivity.makeMoss(root: File, prompt: String, steps0: Int, seed
             if (u % 8 == 0 || u == nb) GenService.update(this, line, done, total)
         }
         val tok = File(b, "tok"); val qte = File(b, "qte")
-        val (hid, t) = MossText.hidden(qte, MossText.ids(tok, prompt)) { Logs.add(it) }
-        val neg = if (tune.usesCfg) MossText.hidden(qte, MossText.ids(tok, tune.negative)) { Logs.add(it) } else null
+        // 编码进度上屏：层 d/32 + 已用秒（770 token 在这台机上约 40–50s，之前只显示"准备中"像卡死）
+        val teT0 = System.currentTimeMillis()
+        fun teStatus(d: Int, n: Int) { runOnUiThread { if (!stopRequested) status(tr(R.string.encoding_prompt, d, n, (System.currentTimeMillis() - teT0) / 1000)) } }
+        val (hid, t) = MossText.hidden(qte, MossText.ids(tok, prompt), { Logs.add(it) }) { d, n -> teStatus(d, n) }
+        val neg = if (tune.usesCfg) MossText.hidden(qte, MossText.ids(tok, tune.negative), { Logs.add(it) }) { d, n -> teStatus(d, n) } else null
         g.generateFlow(hid, t, neg?.first, neg?.second ?: 0, gh, gw, seed, Sched.forSampler(tune.sampler, steps, tune.shift, tune.scheduler), tune.sampler,
             tune.cfg.toFloat(), { stopRequested }, preview, onStep)
     }
@@ -480,6 +483,8 @@ internal fun MainActivity.makeMoss(root: File, prompt: String, steps0: Int, seed
     val meta = org.json.JSONObject().apply {
         put("model", modelName(chip!!, "moss", weightFmt("moss"))); put("model_id", "moss"); put("app", "Kroma"); put("ai_generated", true)
         put("prompt", prompt); put("seed", seed); put("steps", steps); put("width", w); put("height", h)
+        put("sampler", tune.sampler); put("scheduler", tune.scheduler)
+        if (turbo) put("turbo", turboDir.name)   // turbo4 / turbo8：HaDeS 蒸馏对
         Advanced.custom("moss").takeIf { Custom.isFineTune(root, "moss") }?.let { put("finetune", it) }
     }.toString()
     if (!deliver(bmp, prompt, "kroma_$seed", meta, "moss")) return false

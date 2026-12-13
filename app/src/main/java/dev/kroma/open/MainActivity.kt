@@ -214,7 +214,6 @@ class MainActivity : Activity() {
     // the dark or the light set (Look), read each time a view is made: a switch recreates the activity
     internal val BG get() = Look.bg; internal val CARD get() = Look.card; internal val FIELD get() = Look.field
     internal val INK get() = Look.ink; internal val MUTED get() = Look.muted; internal val ACCENT get() = Look.accent   // the icon's orange
-upstream/main
     internal fun round(color: Int, r: Int = 14) = android.graphics.drawable.GradientDrawable().apply { setColor(color); cornerRadius = px(r).toFloat() }
     internal fun stack(pad: Int, gap: Int, views: Array<out View>) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(px(pad), px(pad), px(pad), px(pad))
@@ -389,31 +388,11 @@ upstream/main
             override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
             override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {} })
         count()
-        trBtn.setOnClickListener {
-            if (trBusy || running) return@setOnClickListener
-            trOrig?.let { o -> trSet = true; promptEt.setText(o); promptEt.setSelection(o.length); trSet = false; trOrig = null; trLabel(); return@setOnClickListener }
-            val src = promptEt.text.toString(); val root = models.root
-            if (src.isBlank()) { status(tr(R.string.write_a_prompt_first)); return@setOnClickListener }
-            if (!Translator.present(root)) { status(tr(R.string.the_translation_model_is_not_installed)); return@setOnClickListener }
-            // PLaMo takes Korean, Japanese, Chinese and Russian only: a Latin-letter prompt (German, Spanish, already English) used to end in "Error: translation"
-            if (Translator.lang(src) == null) { status(tr(R.string.translation_only_from)); return@setOnClickListener }
-            trBusy = true; trBtn.alpha = 0.5f; val model = prefs.getString("model", "") ?: ""
-            status(tr(R.string.translating_the_prompt_plamo))
-            Thread {
-                val en = runCatching { Translator.translate(this, root, src, Logs::add)?.let { if (model == "anima" || model == "sdxl") TagSnap.snap(root, it, Logs::add) else it } }.getOrNull()
-                runOnUiThread { trBusy = false; trBtn.alpha = 1f
-                    if (en == null) { status(tr(R.string.error) + "translation"); return@runOnUiThread }
-                    if (promptEt.text.toString() != src) return@runOnUiThread   // typed over meanwhile
-                    trSet = true; promptEt.setText(en); promptEt.setSelection(en.length); trSet = false; trOrig = src; trLabel(); trBtn.visibility = View.VISIBLE; status("") }
-            }.start()
-        }
-        trLabel(); trBtn.visibility = if (prefs.getString("model", "") != "yue") View.VISIBLE else View.GONE
-upstream/main
-        val stepsTv = text("")
         // 4..16; SDXL 4..30 (its base model is not a turbo model and wants about 25); advanced mode 4..50 (a fine-tune that is
         // not a turbo model wants about 30). The slider's max is set again as the model changes
         // the slider starts at MIN_STEPS (for 2- and 3-step distilled LoRAs); its top stays 16, SDXL 30, extended 50
         fun stepCap(id: String?) = (if (Advanced.on) 50 else if (id == "sdxl") 30 else 16) - MIN_STEPS
+        val stepsTv = text("")
         val stepsSb = SeekBar(this).apply { max = stepCap(prefs.getString("model", "")); progress = (prefs.getInt("steps", if (prefs.getString("model", "") in setOf("klein", "klein9")) 4 else 8) - MIN_STEPS).coerceIn(0, max)
             progressTintList = android.content.res.ColorStateList.valueOf(ACCENT); thumbTintList = android.content.res.ColorStateList.valueOf(ACCENT) }
         fun steps() = stepsSb.progress + MIN_STEPS

@@ -15,7 +15,7 @@ import java.util.Locale
  */
 object Look {
     @Volatile var light = false
-    fun load(ctx: Context) { light = ctx.getSharedPreferences("kroma", Context.MODE_PRIVATE).getBoolean("light", false) }
+    fun load(ctx: Context) { val p = ctx.getSharedPreferences("kroma", Context.MODE_PRIVATE); light = p.getBoolean("light", p.getString("theme", "dark") == "light") }   // hex: 兼容旧 theme 键
     fun set(ctx: Context, on: Boolean) { light = on; ctx.getSharedPreferences("kroma", Context.MODE_PRIVATE).edit().putBoolean("light", on).apply() }
     private fun rgb(r: Int, g: Int, b: Int) = android.graphics.Color.rgb(r, g, b)
     val bg get() = if (light) rgb(0xF4, 0xF5, 0xF7) else rgb(0x16, 0x17, 0x1B)

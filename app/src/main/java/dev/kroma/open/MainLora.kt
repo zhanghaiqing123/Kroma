@@ -300,7 +300,6 @@ private fun MainActivity.importModelAs(uri: android.net.Uri, shown: String, size
     // the picked document's fd itself goes to kconv as its stdin ("-"): a /proc/.../fd/<n> path cannot be opened again, by
     // kconv or by the app (ENOENT on some phones, EACCES on others, also through /proc/self)
     modelJob(Custom.freeName(models.root, shown), { runCatching { pfd.close() } }, input = pfd) { "-" }
-upstream/main
 }
 
 /**

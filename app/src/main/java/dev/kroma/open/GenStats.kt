@@ -25,12 +25,14 @@ object GenStats {
     /** 生图主体（DiT 块循环）与 VAE 的耗时；由各 make* 在收尾时补（拿不到就留 0，信息里跳过） */
     @Volatile var ditMs = 0L
     @Volatile var vaeMs = 0L
+    @Volatile var refinerEnd = 0L
     fun stage(kind: String, ms: Long) { synchronized(this) {
         if (kind == "te") teMs = ms
         if (kind == "refiner") refinerMs = ms
         if (kind == "te_tokens") teTokens = ms.toInt()
         if (kind == "dit") ditMs = ms
         if (kind == "vae") vaeMs = ms
+        if (kind == "refiner_end") refinerEnd = ms
     } }
 
     private fun battery(ctx: Context): Float? =

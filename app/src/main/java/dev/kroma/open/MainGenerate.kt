@@ -479,7 +479,8 @@ internal fun MainActivity.makeMoss(root: File, prompt: String, steps0: Int, seed
             tune.cfg.toFloat(), { stopRequested }, preview, onStep,
             refineKey = pids.joinToString(","), negRefineKey = if (tune.usesCfg) nids.joinToString(",") else null)
     }
-    GenStats.stage("dit", System.currentTimeMillis() - tFlow)   // 含 refiner + 去噪步（refiner 已单列）
+    // DiT = 纯去噪步耗时：从"准备起点"里扣掉文本编码与 refiner（两者已单列，显示口径互斥相加=总时长）
+    GenStats.stage("dit", System.currentTimeMillis() - tFlow - GenStats.teMs - GenStats.refinerMs)
     if (stopRequested) { status(tr(R.string.stopped)); return false }
     status(tr(R.string.decoding))
     val tVae = System.currentTimeMillis()

@@ -67,6 +67,7 @@ http://127.0.0.1:8081
 | `width` + `height` | int | 同时给才生效；不传用 App 当前尺寸 |
 | `size` | int | 正方形边长（256–2048） |
 | `model` | string | `krea` / `anima` / `moss` / `klein` / `klein9` / `sdxl`；不传用 App 当前模型 |
+| `loras` | array | 可选。`["名"]`（强度 100）或 `[{"name":"名","pct":80}]`；**不传则继承 App 当前加载的 LoRA** |
 
 **极简**：只给 `prompt`，其余全部继承 App 当前设置。
 

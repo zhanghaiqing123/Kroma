@@ -200,7 +200,16 @@ object ApiServer {
         val w = if (w0 > 0) w0 else dw
         val h = if (h0 > 0) h0 else dh
         val seed = if (req.has("seed") && !req.isNull("seed")) req.optLong("seed") else null
-        return MainActivity.Job(req.optString("prompt", ""), steps, seed, w, h, model)
+        // LoRA：请求给 loras 就用请求的（["名"] 或 [{"name":..,"pct":..}]）；没给就继承 App 当前加载的（与界面点生成一致）
+        val reqLoras = req.optJSONArray("loras")
+        val loras: List<Pair<String, Int>> = if (reqLoras != null) (0 until reqLoras.length()).mapNotNull { i ->
+            when (val o = reqLoras.opt(i)) {
+                is String -> o to 100
+                is org.json.JSONObject -> o.optString("name", "").takeIf { it.isNotEmpty() }?.let { it to o.optInt("pct", 100) }
+                else -> null
+            }
+        } else act.loraList(model)
+        return MainActivity.Job(req.optString("prompt", ""), steps, seed, w, h, model, loras)
     }
 
     // ───────────────────────── 工具 ─────────────────────────

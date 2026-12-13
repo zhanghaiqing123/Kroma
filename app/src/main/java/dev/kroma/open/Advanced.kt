@@ -87,6 +87,9 @@ object Advanced {
     var keepWarm: Boolean get() = p.getBoolean("engine_keep_warm", false); set(v) { p.edit().putBoolean("engine_keep_warm", v).apply() }
     /** 相册严格分类：两个视角各判一次，一致才归类（更准，稍慢） */
     var strictClassify: Boolean get() = p.getBoolean("album_strict", false); set(v) { p.edit().putBoolean("album_strict", v).apply() }
+    /** 实验性：refiner 结果缓存（同提示词免重算）+ 注意力并行（实验，测试用） */
+    var refineCache: Boolean get() = p.getBoolean("refine_cache", true); set(v) { p.edit().putBoolean("refine_cache", v).apply() }
+    var parallelRefine: Boolean get() = p.getBoolean("refine_parallel", true); set(v) { p.edit().putBoolean("refine_parallel", v).apply() }
     /** what a fine-tune is converted to: "f16" (as the model was made), "q8" (half the size), "i8" (INT8 W8A8: half the size and
      *  faster on the NPU) or "q4" (a quarter, lower quality) */
     var convertFormat: String

@@ -440,12 +440,15 @@ internal fun MainActivity.extendedPanel(rebuild: () -> Unit): LinearLayout {
     // side by side, each under its own value
     fun half(tv: TextView, sb: SeekBar) = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; tv.setPadding(px(14), 0, 0, px(6)); addView(tv); addView(sb) }
     val heatBtn = toggle(tr(R.string.opt_temps), Advanced.showHeat) { Advanced.showHeat = it; if (!running) route(); it }.view
+    // 实验性：refiner 结果缓存 + 注意力并行（测试用，见 CHANGES）
+    val refineCache = toggle("Refiner 缓存（同提示词免重算，实验）", Advanced.refineCache) { Advanced.refineCache = it; it }
+    val parallelRefine = toggle("Refiner 并行注意力（实验）", Advanced.parallelRefine) { Advanced.parallelRefine = it; it }
     val stopBtn = toggle(tr(R.string.opt_stop_block), Advanced.stopBlock) { Advanced.stopBlock = it; it }.view
     val graphBtn = toggle(tr(R.string.opt_node_graph), Advanced.nodeGraph) { want -> if (running) Advanced.nodeGraph else { Advanced.nodeGraph = want; route(); want } }.view
     // YuE2 makes songs with its own fixed sampling: nothing here applies to it
     if (loraModel == "yue")
         return column(note(tr(R.string.this_model_samples_in_its_own)),
-            graphBtn, heatBtn, stopBtn)
+            graphBtn, heatBtn, stopBtn, refineCache.view, parallelRefine.view)
     val ownLoop = loraModel == "klein" || loraModel == "klein9" || loraModel == "sdxl"
     return column(*listOfNotNull(note(tr(R.string.adv_help)),
         when (loraModel) {
@@ -458,6 +461,7 @@ internal fun MainActivity.extendedPanel(rebuild: () -> Unit): LinearLayout {
         *(if (ownLoop) arrayOf<View>(half(cfgTv, cfgSb)) else arrayOf(samplerRow, schedRow, row(half(shiftTv, shiftSb), half(cfgTv, cfgSb)))),
         // the turbo line is Anima's own: under another model it read as if that model were made for 1 too
         note(tr(R.string.adv_cfg_help) + if (loraModel == "anima") " " + tr(R.string.adv_cfg_anima) else ""), graphBtn, heatBtn, stopBtn,
+        refineCache.view, parallelRefine.view,
         button(tr(R.string.adv_reset)) {
             Advanced.resetSampling()
             rebuild()

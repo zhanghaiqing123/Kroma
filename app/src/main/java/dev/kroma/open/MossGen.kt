@@ -121,8 +121,10 @@ class MossGen(private val dir: File, private val log: (String) -> Unit = {}) : A
                 q[o + d] = a * c - b * s; q[o + d + 64] = b * c + a * s } }
     }
 
-    /** the text refiner: hidden [t x 4096] -> [t x 3072] (text_embedder: proj, then two blocks with RoPE on the text rows alone) */
-    fun refine(hidden: FloatArray, t: Int, gh: Int, gw: Int): FloatArray {
+    /** the text refiner: hidden [t x 4096] -> [t x 3072] (text_embedder: proj, then two blocks with RoPE on the text rows alone).
+     *  [key] 非 null 时启用实验性的结果缓存（输出只取决于提示词与 t，与种子/步数/尺寸无关）。 */
+    fun refine(hidden: FloatArray, t: Int, gh: Int, gw: Int, key: String? = null): FloatArray {
+        if (key != null) rcacheGet("$key|$t")?.let { return it }
         var x = lin("text_embedder.proj", hidden, t)
         val ph = phases(coords(gh, gw, t).copyOfRange(gh * gw, gh * gw + t))
         for (b in 0 until 2) {
@@ -131,22 +133,25 @@ class MossGen(private val dir: File, private val log: (String) -> Unit = {}) : A
             val q = FloatArray(t * D); val k = FloatArray(t * D); val v = FloatArray(t * D)
             for (r in 0 until t) { System.arraycopy(qkv, r * 3 * D, q, r * D, D); System.arraycopy(qkv, r * 3 * D + D, k, r * D, D); System.arraycopy(qkv, r * 3 * D + 2 * D, v, r * D, D) }
             val qn = vec("$p.q_norm.weight"); val kn = vec("$p.k_norm.weight")
-            fun headNorm(a: FloatArray, w: FloatArray) { for (r in 0 until t) for (hh in 0 until H) { val o = r * D + hh * DH; var s = 0.0
+            fun headNorm(a: FloatArray, w: FloatArray) = pfor(t) { r -> for (hh in 0 until H) { val o = r * D + hh * DH; var s = 0.0
                 for (d in 0 until DH) s += a[o + d] * a[o + d]; val m = (1.0 / Math.sqrt(s / DH + 1e-6)).toFloat(); for (d in 0 until DH) a[o + d] = a[o + d] * m * w[d] } }
             headNorm(q, qn); headNorm(k, kn); rotate(q, t, ph); rotate(k, t, ph)
-            val att = FloatArray(t * D); val sc = FloatArray(t); val scale = 1f / Math.sqrt(DH.toDouble()).toFloat()
-            for (hh in 0 until H) for (i in 0 until t) {
+            val att = FloatArray(t * D); val scale = 1f / Math.sqrt(DH.toDouble()).toFloat()
+            val scs = Array(H) { FloatArray(t) }                       // 每头一份 softmax 缓冲（并行段不相交）
+            pfor(H) { hh -> for (i in 0 until t) {
+                val sc = scs[hh]
                 var mx = -Float.MAX_VALUE
                 for (j in 0 until t) { var s = 0f; for (d in 0 until DH) s += q[i * D + hh * DH + d] * k[j * D + hh * DH + d]; sc[j] = s * scale; if (sc[j] > mx) mx = sc[j] }
                 var z = 0f; for (j in 0 until t) { sc[j] = Math.exp((sc[j] - mx).toDouble()).toFloat(); z += sc[j] }
                 for (d in 0 until DH) { var s = 0f; for (j in 0 until t) s += sc[j] * v[j * D + hh * DH + d]; att[i * D + hh * DH + d] = s / z }
-            }
+            } }
             val o = lin("$p.proj", att, t); for (i in x.indices) x[i] += o[i]
             val y = rms(x, t, D, vec("$p.norm2.weight"))
             val up = lin("$p.ffn_up", y, t); val gate = lin("$p.ffn_gate", y, t)
             for (i in up.indices) up[i] = situ(up[i], gate[i])
             val dn = lin("$p.ffn_down", up, t); for (i in x.indices) x[i] += dn[i]
         }
+        if (key != null) rcachePut("$key|$t", x)
         return x
     }
 
@@ -162,6 +167,23 @@ class MossGen(private val dir: File, private val log: (String) -> Unit = {}) : A
     }
 
     private var eng: Engine.K2? = null; private var engRows = 0; private var ropeFor = ""
+
+    // ---- refiner 实验优化：结果缓存（输出只取决于提示词，与种子/步数/尺寸无关）+ 注意力按头并行 ----
+    private val rcache = object : LinkedHashMap<String, FloatArray>(4, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, FloatArray>) = size > 4
+    }
+    @Synchronized private fun rcacheGet(k: String): FloatArray? = if (Advanced.refineCache) rcache[k] else null
+    @Synchronized private fun rcachePut(k: String, v: FloatArray) { if (Advanced.refineCache) { rcache[k] = v } }
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(maxOf(2, Runtime.getRuntime().availableProcessors() - 1)) { r ->
+        Thread(r, "refine-p").apply { priority = Thread.NORM_PRIORITY - 1; isDaemon = true } }
+    /** 逐段并行 for：每段只跑一次，结果与顺序无关（各段写不相交的内存） */
+    private fun pfor(count: Int, body: (Int) -> Unit) {
+        val th = if (Advanced.parallelRefine) maxOf(2, Runtime.getRuntime().availableProcessors() - 1) else 1
+        if (count < 6 || th < 2) { for (i in 0 until count) body(i); return }
+        val chunk = (count + th - 1) / th
+        val ts = (0 until th).map { k -> Thread({ var i = k * chunk; while (i < count && i < (k + 1) * chunk) { body(i); i++ } }, "refine-p$k").apply { start() } }
+        ts.forEach { it.join() }
+    }
     /** the image blocks' engine for [l] rows (its blocks kept in memory read, the LoRAs built): called ahead, while the text encoder runs,
      *  it takes that time off the first step */
     @Synchronized fun open(l: Int) {
@@ -211,10 +233,11 @@ class MossGen(private val dir: File, private val log: (String) -> Unit = {}) : A
      * CFG above 1 runs the negative text too (its own hidden state [negHidden], [negT] rows): v = vu + cfg (v - vu).
      */
     fun generateFlow(hidden: FloatArray, t: Int, negHidden: FloatArray?, negT: Int, gh: Int, gw: Int, seed: Long, sig: DoubleArray, sampler: String,
-                     cfg: Float, stop: () -> Boolean = { false }, onPreview: (FloatArray) -> Unit = {}, onStep: (Int, Int) -> Unit = { _, _ -> }): FloatArray {
+                     cfg: Float, stop: () -> Boolean = { false }, onPreview: (FloatArray) -> Unit = {}, onStep: (Int, Int) -> Unit = { _, _ -> },
+                     refineKey: String? = null, negRefineKey: String? = null): FloatArray {
         val n = gh * gw; val useCfg = cfg > 1.0001f && negHidden != null
         var t0 = System.currentTimeMillis()
-        val txt = refine(hidden, t, gh, gw); val ntxt = if (useCfg) refine(negHidden!!, negT, gh, gw) else null
+        val txt = refine(hidden, t, gh, gw, refineKey); val ntxt = if (useCfg) refine(negHidden!!, negT, gh, gw, negRefineKey) else null
         val refMs = System.currentTimeMillis() - t0
         GenStats.stage("refiner", refMs)
         log("  text refiner · ${refMs / 1000.0}s")

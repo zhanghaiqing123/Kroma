@@ -33,6 +33,9 @@ import androidx.core.content.FileProvider
 import java.io.File
 import kotlin.concurrent.thread
 
+/** the fewest steps the slider offers */
+private const val MIN_STEPS = 1
+
 /**
  * One screen at a time, built in code: the first-run agreement, the model download for this phone's chip,
  * then generation, for whichever model is picked (Krea 2, Anima, MOSS-Image, FLUX.2 Klein, SDXL, or YuE2 for songs): prompt,
@@ -153,25 +156,50 @@ class MainActivity : Activity() {
     internal var onBack: (() -> Unit)? = null
     @Deprecated("the simple back hook is enough for one activity") override fun onBackPressed() { onBack?.invoke() ?: super.onBackPressed() }
 
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putStringArrayList("pending", synchronized(pending) { ArrayList(pending.map { it.absolutePath }) })
+        lastFile?.let { out.putString("last", it.absolutePath) }
+        lastMeta?.let { out.putString("last_meta", it) }      // the picture's settings: the viewer's information and "use these settings"
+    }
+
     internal val dp get() = resources.displayMetrics.density
     internal fun px(v: Int) = (v * dp).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // the light look: its platform theme (the dialogs, the window behind the first frame) before anything is drawn
+        Look.load(this); if (Look.light) setTheme(R.style.Kroma_Light)
         super.onCreate(savedInstanceState)
         instance = this                      // mod: the local API needs the screen's fields (prefs, models, generate)
         ApiService.ensure(this)              // mod: keep 127.0.0.1:<api_port> answering in the background
         if (prefs.getBoolean("api_overlay", false)) ApiOverlay.show(this)   // mod: 1x1 window kept from the last run
+
+        // through decorView, which makes the window's decor first: window.insetsController before it exists threw (a NullPointerException
+        // in PhoneWindow) and the app closed on every start once the light look was on
+        if (Look.light && Build.VERSION.SDK_INT >= 30) window.decorView.windowInsetsController?.setSystemBarsAppearance(
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+        else if (Look.light) @Suppress("DEPRECATION") { window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR }
         Logs.init(this); Lang.load(this); models = Models(this)
         LoraBrowse.apiKey = prefs.getString("civitai_key", null)
         // debug builds only: a files/no_filter marker turns the prompt and picture checks off
         Safety.off = BuildConfig.DEBUG && File(filesDir, "no_filter").exists()
         Advanced.init(this); Advanced.defaultsOf = { Custom.defaults(models.root, it) }
-        File(cacheDir, "pictures").deleteRecursively()      // pictures of the last session that were never saved
+        // pictures of the last session that were never saved; not on a recreate (the light/dark switch), which is this session
+        if (savedInstanceState == null) File(cacheDir, "pictures").deleteRecursively()
+        // a recreate (the light/dark switch): the pictures not saved yet and the one on screen are this session's, kept by path
+        else {
+            savedInstanceState.getStringArrayList("pending")?.map(::File)?.filter { it.isFile }?.let { synchronized(pending) { pending.addAll(it) } }
+            lastFile = savedInstanceState.getString("last")?.let(::File)?.takeIf { it.isFile }
+            lastBitmap = lastFile?.let { runCatching { android.graphics.BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() }
+            lastMeta = savedInstanceState.getString("last_meta")?.takeIf { lastFile != null }
+        }
         Thread.setDefaultUncaughtExceptionHandler { _, e -> Logs.add("CRASH ${e.stackTraceToString().take(4000)}"); android.os.Process.killProcess(android.os.Process.myPid()) }
         // only when not granted yet: asking again opened the system's permission screen over the app for a moment on every start (a flicker)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         route()
-        Hooks.onStart?.invoke(this)
+        // a recreate (the light/dark switch) keeps the launch intent: running the debug hooks again would repeat its test job
+        if (savedInstanceState == null) Hooks.onStart?.invoke(this)
     }
 
     internal fun route() = when {
@@ -183,14 +211,10 @@ class MainActivity : Activity() {
     }
 
     // ---------------------------------------------------------------- small view helpers
-    // 深色 / 浅色两套（设置里切换；默认深色）
-    internal val light get() = prefs.getString("theme", "dark") == "light"
-    internal val BG get() = if (light) Color.rgb(0xF5, 0xF5, 0xF7) else Color.rgb(0x16, 0x17, 0x1B)
-    internal val CARD get() = if (light) Color.rgb(0xFF, 0xFF, 0xFF) else Color.rgb(0x1F, 0x21, 0x27)
-    internal val FIELD get() = if (light) Color.rgb(0xEA, 0xEA, 0xEE) else Color.rgb(0x2A, 0x2C, 0x33)
-    internal val INK get() = if (light) Color.rgb(0x1A, 0x1A, 0x1C) else Color.rgb(0xEC, 0xEC, 0xF0)
-    internal val MUTED get() = if (light) Color.rgb(0x6A, 0x6C, 0x76) else Color.rgb(0x9A, 0x9C, 0xA6)
-    internal val ACCENT = Color.rgb(0xFA, 0x6F, 0x50)   // the icon's orange
+    // the dark or the light set (Look), read each time a view is made: a switch recreates the activity
+    internal val BG get() = Look.bg; internal val CARD get() = Look.card; internal val FIELD get() = Look.field
+    internal val INK get() = Look.ink; internal val MUTED get() = Look.muted; internal val ACCENT get() = Look.accent   // the icon's orange
+upstream/main
     internal fun round(color: Int, r: Int = 14) = android.graphics.drawable.GradientDrawable().apply { setColor(color); cornerRadius = px(r).toFloat() }
     internal fun stack(pad: Int, gap: Int, views: Array<out View>) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(px(pad), px(pad), px(pad), px(pad))
@@ -267,7 +291,7 @@ class MainActivity : Activity() {
         minHeight = px(50); minimumHeight = px(50); setPadding(px(18), 0, px(18), 0)
     }
     /** The one main action of a screen. */
-    internal fun primary(s: String, on: () -> Unit) = styled(Button(this), ACCENT, Color.rgb(0x1B, 0x12, 0x0F)).apply { text = s; setTypeface(typeface, Typeface.BOLD)
+    internal fun primary(s: String, on: () -> Unit) = styled(Button(this), ACCENT, Look.onAccent).apply { text = s; setTypeface(typeface, Typeface.BOLD)
         // the main action also answers in the hand (the system's own touch setting decides whether it vibrates; no permission)
         setOnClickListener { it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); on() } }
     internal fun button(s: String, on: () -> Unit) = styled(Button(this), FIELD, INK).apply { text = s; setOnClickListener { on() } }
@@ -288,7 +312,7 @@ class MainActivity : Activity() {
         fun paint() = views.forEachIndexed { i, v ->
             // quiet: the choice is marked by an outline and the accent as ink, for a row that must not compete with the main button
             v.background = ripple(round(if (i == sel && !quiet) ACCENT else FIELD, 12).apply { if (i == sel && quiet) setStroke(px(1) + 1, ACCENT) }, 12)
-            v.setTextColor(if (i != sel) INK else if (quiet) ACCENT else Color.rgb(0x1B, 0x12, 0x0F))
+            v.setTextColor(if (i != sel) INK else if (quiet) ACCENT else Look.onAccent)
             v.setTypeface(null, if (i == sel) Typeface.BOLD else Typeface.NORMAL)
         }
         // more labels than fit side by side go on further rows of the same width
@@ -365,13 +389,34 @@ class MainActivity : Activity() {
             override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
             override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {} })
         count()
+        trBtn.setOnClickListener {
+            if (trBusy || running) return@setOnClickListener
+            trOrig?.let { o -> trSet = true; promptEt.setText(o); promptEt.setSelection(o.length); trSet = false; trOrig = null; trLabel(); return@setOnClickListener }
+            val src = promptEt.text.toString(); val root = models.root
+            if (src.isBlank()) { status(tr(R.string.write_a_prompt_first)); return@setOnClickListener }
+            if (!Translator.present(root)) { status(tr(R.string.the_translation_model_is_not_installed)); return@setOnClickListener }
+            // PLaMo takes Korean, Japanese, Chinese and Russian only: a Latin-letter prompt (German, Spanish, already English) used to end in "Error: translation"
+            if (Translator.lang(src) == null) { status(tr(R.string.translation_only_from)); return@setOnClickListener }
+            trBusy = true; trBtn.alpha = 0.5f; val model = prefs.getString("model", "") ?: ""
+            status(tr(R.string.translating_the_prompt_plamo))
+            Thread {
+                val en = runCatching { Translator.translate(this, root, src, Logs::add)?.let { if (model == "anima" || model == "sdxl") TagSnap.snap(root, it, Logs::add) else it } }.getOrNull()
+                runOnUiThread { trBusy = false; trBtn.alpha = 1f
+                    if (en == null) { status(tr(R.string.error) + "translation"); return@runOnUiThread }
+                    if (promptEt.text.toString() != src) return@runOnUiThread   // typed over meanwhile
+                    trSet = true; promptEt.setText(en); promptEt.setSelection(en.length); trSet = false; trOrig = src; trLabel(); trBtn.visibility = View.VISIBLE; status("") }
+            }.start()
+        }
+        trLabel(); trBtn.visibility = if (prefs.getString("model", "") != "yue") View.VISIBLE else View.GONE
+upstream/main
         val stepsTv = text("")
         // 4..16; SDXL 4..30 (its base model is not a turbo model and wants about 25); advanced mode 4..50 (a fine-tune that is
         // not a turbo model wants about 30). The slider's max is set again as the model changes
-        fun stepCap(id: String?) = if (Advanced.on) 46 else if (id == "sdxl") 26 else 12
-        val stepsSb = SeekBar(this).apply { max = stepCap(prefs.getString("model", "")); progress = (prefs.getInt("steps", if (prefs.getString("model", "") in setOf("klein", "klein9")) 4 else 8) - 4).coerceAtMost(max)
+        // the slider starts at MIN_STEPS (for 2- and 3-step distilled LoRAs); its top stays 16, SDXL 30, extended 50
+        fun stepCap(id: String?) = (if (Advanced.on) 50 else if (id == "sdxl") 30 else 16) - MIN_STEPS
+        val stepsSb = SeekBar(this).apply { max = stepCap(prefs.getString("model", "")); progress = (prefs.getInt("steps", if (prefs.getString("model", "") in setOf("klein", "klein9")) 4 else 8) - MIN_STEPS).coerceIn(0, max)
             progressTintList = android.content.res.ColorStateList.valueOf(ACCENT); thumbTintList = android.content.res.ColorStateList.valueOf(ACCENT) }
-        fun steps() = stepsSb.progress + 4
+        fun steps() = stepsSb.progress + MIN_STEPS
         var warmHook: (() -> Unit)? = null     // Anima's modulations computed ahead (AnimaGen.warmMods): set below, once the model is known
         fun stepLabel() { stepsTv.text = tr(R.string.steps, steps()); stepsUi = steps() }
         stepsSb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -382,7 +427,7 @@ class MainActivity : Activity() {
         // seed: the box as always (a number is used, empty = a new random seed every picture). "Fixed" puts the last picture's
         // seed in the box and lights up while the box holds one; pressed again it empties the box (random again).
         lateinit var seedBtn: Button
-        fun seedLook() { val on = seedEt.text.isNotEmpty(); styled(seedBtn, if (on) ACCENT else FIELD, if (on) Color.rgb(0x1B, 0x12, 0x0F) else INK) }
+        fun seedLook() { val on = seedEt.text.isNotEmpty(); styled(seedBtn, if (on) ACCENT else FIELD, if (on) Look.onAccent else INK) }
         seedBtn = button(tr(R.string.fixed)) {
             if (seedEt.text.isNotEmpty()) seedEt.setText("") else lastSeed?.let { seedEt.setText(it.toString()) }
             seedLook() }
@@ -453,6 +498,7 @@ class MainActivity : Activity() {
             Models.Pack("moss", "MOSS-Image Turbo", true, emptyList()).takeIf { MossGen.present(models.root) && models.installed(chip!!).none { p -> p.id == "moss" } },
             Models.Pack("klein", "FLUX.2 Klein 4B", true, emptyList()).takeIf { KleinGen.present(models.root) && models.installed(chip!!).none { p -> p.id == "klein" } },
             Models.Pack("klein9", "FLUX.2 Klein 9B", true, emptyList()).takeIf { KleinGen.present(models.root, "klein9_bundle") && models.installed(chip!!).none { p -> p.id == "klein9" } },
+            Models.Pack("zimage", "Z-Image Turbo", true, emptyList()).takeIf { ZImageGen.present(models.root) && ZImageGen.chipOk(chip) && models.installed(chip!!).none { p -> p.id == "zimage" } },
             Models.Pack("sdxl", "SDXL 1.0", true, emptyList()).takeIf { SdxlGen.present(models.root) && models.installed(chip!!).none { p -> p.id == "sdxl" } }))
             .ifEmpty { if (uiPreview || noModels) models.offered().filter { it.isModel }.ifEmpty { listOf(Models.Pack("krea", "Krea 2 Turbo", true, emptyList()), Models.Pack("anima", "Anima Turbo", true, emptyList())) }
                        else emptyList() }
@@ -463,7 +509,7 @@ class MainActivity : Activity() {
         promptEt.setText(prefs.getString(textKey, ""))
         // the first run, before any step count was chosen: the opened model's own usual one (the slider above was made before the model was known)
         stepsSb.max = stepCap(modelId)
-        if (!prefs.contains("steps")) stepsSb.progress = ((when (modelId) { "klein", "klein9" -> 4; "anima" -> Advanced.TURBO.steps; "sdxl" -> 25; else -> 8 }) - 4).coerceIn(0, stepsSb.max)
+        if (!prefs.contains("steps")) stepsSb.progress = ((when (modelId) { "klein", "klein9" -> 4; "anima" -> Advanced.TURBO.steps; "sdxl" -> 25; else -> 8 }) - MIN_STEPS).coerceIn(0, stepsSb.max)
         // a second later (the steps of a newly chosen model are set by then), not while a picture is being made
         val warmRun = Runnable { if (modelId == "anima" && !running) AnimaGen.warmMods(models.root, steps(), Advanced.tuning("anima")) { Logs.add(it) } }
         warmHook = { stepsSb.removeCallbacks(warmRun); stepsSb.postDelayed(warmRun, 1000) }
@@ -483,7 +529,7 @@ class MainActivity : Activity() {
             limit = when (modelId) {   // the prompt's length limit, in characters
                 "anima" -> AnimaGen.CTX - 12
                 "yue" -> 3000
-                "moss", "klein", "klein9" -> 500
+                "moss", "klein", "klein9", "zimage" -> 500
                 "sdxl" -> 300
                 else -> limitFor(w, h)       // Krea 2: what the picture's tokens leave
             }
@@ -550,9 +596,9 @@ class MainActivity : Activity() {
                 }
                 stepsSb.max = stepCap(modelId)
                 // 同类型模型之间切换（MOSS↔MOSS、Anima↔Anima…）保留当前步数，不重置成默认值
-                stepsSb.progress = ((if (sameKind) keepSteps - 4 else usual - 4)).coerceIn(0, stepsSb.max)
-                prefs.edit().putInt("steps", stepsSb.progress + 4).apply()
-                stepsUi = stepsSb.progress + 4
+                stepsSb.progress = ((if (sameKind) keepSteps - MIN_STEPS else usual - MIN_STEPS)).coerceIn(0, stepsSb.max)
+                prefs.edit().putInt("steps", stepsSb.progress + MIN_STEPS).apply()
+                stepsUi = stepsSb.progress + MIN_STEPS
                 modelLabel(); refresh(); extRefill?.invoke()
             }
         }
@@ -611,9 +657,9 @@ class MainActivity : Activity() {
                          else if (style.isEmpty() && lyrics.isEmpty()) "" else style + "\n" + (if (lyrics.isEmpty()) "[Verse]\n," else if (lyrics.startsWith("[")) lyrics else "[Verse]\n$lyrics")
             if (prompt.isEmpty()) { status(if (model.id == "yue") tr(R.string.write_the_style_or_the_lyrics) else tr(R.string.write_a_prompt_first)); return@primary }
             Safety.refuse(prompt, modelId, showsAdult())?.let { Logs.add("prompt refused by the filter (adult on)"); status(it); return@primary }
-            if (model.id !in setOf("krea", "anima", "moss", "klein", "klein9", "sdxl", "yue")) { status(tr(R.string.is_not_runnable_in_this, model.name)); return@primary }
+            if (model.id !in setOf("krea", "anima", "moss", "klein", "klein9", "zimage", "sdxl", "yue")) { status(tr(R.string.is_not_runnable_in_this, model.name)); return@primary }
             val ratioName = if (ratioAt() in RATIOS.indices) RATIOS[ratioAt()].first else "custom"
-            prefs.edit().putString(promptKey(model.id), styleRaw).putString("lyrics", lyrics).putInt("steps", steps()).putString("ratio_name", ratioName).putString("model", model.id).apply()
+            prefs.edit().putString(promptKey(model.id), style).putString("lyrics", lyrics).putInt("steps", steps()).putString("ratio_name", ratioName).putString("model", model.id).apply()
             val (w, h) = curSize(model.id, ratioAt())
             if (model.id == "anima" && !AnimaGen.accepts(File(models.root, "anima_bundle"), w, h)) { status(tr(R.string.ratio_not_available, model.name)); return@primary }
             val seed0 = seedEt.text.toString().toLongOrNull()

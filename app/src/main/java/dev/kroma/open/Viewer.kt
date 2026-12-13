@@ -96,6 +96,8 @@ internal fun pictureInfo(meta: String?): String {
     val m = meta?.let { runCatching { org.json.JSONObject(it) }.getOrNull() } ?: return tr(R.string.no_information_for_this_picture)
     val out = ArrayList<String>()
     m.optString("model").takeIf { it.isNotEmpty() }?.let { out.add(it) }
+    // a fine-tune brought in: the model line alone reads the same as the built-in model's (its weight format is the fine-tune's)
+    m.optString("finetune").takeIf { it.isNotEmpty() }?.let { out.add(tr(R.string.info_finetune_s).format(it)) }
     val uw = m.optInt("upscaled_from_w", 0); val uh = m.optInt("upscaled_from_h", 0)
     if (uw > 0) {
         out.add("原始分辨率：${uw}×${uh}")

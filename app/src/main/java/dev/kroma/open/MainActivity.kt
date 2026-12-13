@@ -50,6 +50,10 @@ class MainActivity : Activity() {
     /** the step the picture being made is at (0 on), -1 before its first; and its steps: the stop button's choice */
     @Volatile internal var stepNow = -1
     @Volatile internal var stepsNow = 0
+    /** 界面上步数滑块的实时值（API 极简模式读它，而不是滞后的 prefs） */
+    @Volatile internal var stepsUi = 8
+    /** 界面当前的尺寸（自定义滑块的实时值；API 极简模式用） */
+    @Volatile internal var sizeUi = 0 to 0
     internal var lastBitmap: Bitmap? = null
     internal var lastFile: File? = null                 // the picture on screen, as a PNG in the app's cache: what Share sends
     internal val pending = ArrayList<File>()            // finished pictures not in the gallery yet: Save puts them there
@@ -369,7 +373,7 @@ class MainActivity : Activity() {
             progressTintList = android.content.res.ColorStateList.valueOf(ACCENT); thumbTintList = android.content.res.ColorStateList.valueOf(ACCENT) }
         fun steps() = stepsSb.progress + 4
         var warmHook: (() -> Unit)? = null     // Anima's modulations computed ahead (AnimaGen.warmMods): set below, once the model is known
-        fun stepLabel() { stepsTv.text = tr(R.string.steps, steps()) }
+        fun stepLabel() { stepsTv.text = tr(R.string.steps, steps()); stepsUi = steps() }
         stepsSb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(b: SeekBar?, v: Int, u: Boolean) = stepLabel()
             override fun onStartTrackingTouch(b: SeekBar?) {}
@@ -390,7 +394,8 @@ class MainActivity : Activity() {
             override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
             override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {} })
         seedLook()
-        val sizeTv = note("")
+        // 固定宽度：滑动时 "704×704"→"1024×1024" 不会改变行宽引起上方卡片重排（有图占位时会看到整屏跳）
+        val sizeTv = note("").apply { width = px(120); gravity = Gravity.END }
         // the size under the ratio: two sliders, the width and the height (64 .. 4096 in 64s), the ratio free; the area is kept under the
         // model's largest (sizeCap: 2048x2048, Krea 1024x1024) by taking the other side down when one goes up. A ratio chip fills both
         // with its preset. Every picture model's size can be changed (Anima's RoPE table is computed, SDXL goes through sdxlFit);
@@ -472,8 +477,9 @@ class MainActivity : Activity() {
             val (w, h) = curSize(modelId, ratioIdx)
             sizeSb.visibility = if (sizeScalable(modelId)) View.VISIBLE else View.GONE; sizeSbH.visibility = if (locked) View.GONE else sizeSb.visibility
             if (sizeScalable(modelId)) syncSizeBars()
-            sizeTv.text = if (modelId == "yue") tr(R.string.a_song_style_above_lyrics_below)
+            val sizeText = if (modelId == "yue") tr(R.string.a_song_style_above_lyrics_below)
                 else "$w×$h"
+            if (sizeTv.text.toString() != sizeText) sizeTv.text = sizeText   // 不变就不重排
             limit = when (modelId) {   // the prompt's length limit, in characters
                 "anima" -> AnimaGen.CTX - 12
                 "yue" -> 3000
@@ -546,6 +552,7 @@ class MainActivity : Activity() {
                 // 同类型模型之间切换（MOSS↔MOSS、Anima↔Anima…）保留当前步数，不重置成默认值
                 stepsSb.progress = ((if (sameKind) keepSteps - 4 else usual - 4)).coerceIn(0, stepsSb.max)
                 prefs.edit().putInt("steps", stepsSb.progress + 4).apply()
+                stepsUi = stepsSb.progress + 4
                 modelLabel(); refresh(); extRefill?.invoke()
             }
         }
@@ -603,7 +610,7 @@ class MainActivity : Activity() {
             val prompt = if (model.id != "yue") style
                          else if (style.isEmpty() && lyrics.isEmpty()) "" else style + "\n" + (if (lyrics.isEmpty()) "[Verse]\n," else if (lyrics.startsWith("[")) lyrics else "[Verse]\n$lyrics")
             if (prompt.isEmpty()) { status(if (model.id == "yue") tr(R.string.write_the_style_or_the_lyrics) else tr(R.string.write_a_prompt_first)); return@primary }
-            Safety.refuse(prompt, modelId)?.let { Logs.add("prompt refused by the filter"); status(it); return@primary }
+            Safety.refuse(prompt, modelId, showsAdult())?.let { Logs.add("prompt refused by the filter (adult on)"); status(it); return@primary }
             if (model.id !in setOf("krea", "anima", "moss", "klein", "klein9", "sdxl", "yue")) { status(tr(R.string.is_not_runnable_in_this, model.name)); return@primary }
             val ratioName = if (ratioAt() in RATIOS.indices) RATIOS[ratioAt()].first else "custom"
             prefs.edit().putString(promptKey(model.id), styleRaw).putString("lyrics", lyrics).putInt("steps", steps()).putString("ratio_name", ratioName).putString("model", model.id).apply()

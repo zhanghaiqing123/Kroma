@@ -1,5 +1,29 @@
 # Changes in this fork
 
+## v0.11.0-hex.43
+
+- **History scrolling fixed**: thumbnails decode through a single low-priority queue instead of one thread per cell (the first entry and every filter change used to spawn 60 decoders at once); RGB_565 halves the thumbnail memory; cache widened to 240.
+- **Engine keep-warm** (Settings, off by default): a low-priority thread re-touches the non-resident block files every 30 s so the page cache holds them; after idle a 1024² run no longer falls back to cold flash reads. Note the DSP's 32-bit address space caps resident blocks at ~22 for 1024² regardless of the reserve slider — that limit is hardware.
+
+## v0.11.0-hex.42
+
+- Fixed the screen jumping while dragging the size sliders with a picture on screen (fixed-width size label, no relayout when the computed size is unchanged).
+
+## v0.11.0-hex.41
+
+- **All NSFW checks tied to the adult switch**: with it on, the post-generation classifier, the minor-word prompt refusal and the album classifier are all skipped (before, a minor-word prompt still paid the classifier).
+- Turning the adult switch **on** asks for the fingerprint/PIN (same flow as the private album); turning it off does not.
+- **Engine block reserve slider** (1500–4000 MB, default 3500 = upstream): how much memory to leave before keeping engine blocks resident. Lower = more blocks resident = faster steps, at the cost of free memory.
+- `History.save` reuses the PNG that `keep()` already compressed instead of compressing the same bitmap again (~0.5–1 s per picture).
+
+## v0.11.0-hex.40
+
+- The preview's separate "move to private" button is gone (the move dialog covers it); multi-select's button is now **Move to** with a dialog: private / photorealistic / anime / 3D / NSFW / uncategorized — to fix the automatic classification in bulk.
+
+## v0.11.0-hex.39
+
+- **The local API reads the live steps from the slider** (it used to read the saved prefs, which only update when a picture is generated in the app — the API kept the old value until then). `/props` too.
+
 ## v0.11.0-hex.38
 
 - **Album NSFW threshold**: a slider in Settings (5-95 %, default 50 %) controls the NSFW decision when classifying the album. The filter at generation time keeps its own fixed threshold.

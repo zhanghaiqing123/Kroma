@@ -203,6 +203,9 @@ internal fun MainActivity.settings() {
     // turning it on for the first time asks first (birth year and a confirmation): the switch stays off until that is done
     lateinit var adult: Toggle
     adult = toggle(tr(R.string.opt_adult), prefs.getBoolean("adult", false)) { want ->
+        // 开启要验证（与隐私相册同一套指纹/密码）；关闭直接关
+        if (want && !prefs.getBoolean("adult_checked", false)) { adultDialog { prefs.edit().putBoolean("adult", true).putBoolean("adult_checked", true).apply(); Logs.add("adult setting on (verified)"); releaseBlurred(); adult.set(true) }; return@toggle prefs.getBoolean("adult", false) }
+        if (want && PrivateAlbum.enabled(this)) { PrivateAlbum.askAuth(this) { prefs.edit().putBoolean("adult", true).apply(); Logs.add("adult setting on (verified)"); releaseBlurred(); adult.set(true) }; return@toggle prefs.getBoolean("adult", false) }
         if (!want || prefs.getBoolean("adult_checked", false)) { prefs.edit().putBoolean("adult", want).apply(); Logs.add("adult setting $want"); releaseBlurred(); want }
         else { adultDialog { adult.set(true); releaseBlurred() }; false }
     }
@@ -287,8 +290,30 @@ internal fun MainActivity.settings() {
         })
     }
     val clsRow = column(note(tr(R.string.cls_hint)), classify, thTv, thSb).apply { setPadding(0, px(8), 0, 0) }
+    // 引擎块常驻预留：1500–4000MB，默认 3500。越低越快但占内存越多
+    val resTv = note(tr(R.string.reserve_hint).format(Advanced.blockReserveMb), 13f)
+    val resSb = android.widget.SeekBar(this).apply {
+        max = 250; progress = ((Advanced.blockReserveMb - 1500) / 10).coerceIn(0, 250)
+        progressTintList = android.content.res.ColorStateList.valueOf(ACCENT); thumbTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+        setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(b: android.widget.SeekBar?, v: Int, u: Boolean) {
+                resTv.text = tr(R.string.reserve_hint).format(1500 + v * 10)
+            }
+            override fun onStartTrackingTouch(b: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(b: android.widget.SeekBar?) {
+                b?.let { Advanced.blockReserveMb = 1500 + it.progress * 10 }
+            }
+        })
+    }
+    // 引擎保温：闲置时保持非驻留块的页缓存（默认关）
+    val warm = toggle(tr(R.string.warm_title), Advanced.keepWarm) {
+        Advanced.keepWarm = it
+        if (!it) Engine.setWarmTargets(File(""), 0, 0)   // 关：清空目标，线程自己退出
+        it
+    }
+    val resRow = column(note(tr(R.string.reserve_title)), resTv, resSb, warm.view).apply { setPadding(0, px(8), 0, 0) }
     val box = column(*listOfNotNull(note(tr(R.string.language)), langRow, auto.view, adult.view.takeIf { BuildConfig.ADULT_OPTION }, adv.view,
-        privRow, nsfwRow, clsRow,
+        privRow, nsfwRow, clsRow, resRow,
         button(tr(R.string.models)) { if (!running) { dlg?.dismiss(); setup() } },
         button(tr(R.string.license_and_notices)) { notices() },
         note(tr(R.string.when_something_is_wrong)), diag.view,
@@ -561,7 +586,7 @@ fun MainActivity.classifyAlbum() {
             val bmp = runCatching { BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 }) }.getOrNull()
             if (bmp != null) {
                 var cat = AlbumClassify.NONE
-                if (nsfwModel.isFile) {
+                if (nsfwModel.isFile && !showsAdult()) {   // 成人开关 ON：分类时也跳过 NSFW 检测
                     val p = runCatching { Safety.nsfw(root, bmp) }.getOrDefault(0f)
                     if (p >= Safety.albumThreshold(this)) cat = AlbumClassify.NSFW
                 }

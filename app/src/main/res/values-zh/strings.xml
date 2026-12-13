@@ -526,4 +526,8 @@
     <string name="nsfw_only">NSFW 图片只在 NSFW 分类可见</string>
     <string name="nsfw_hint">两个开关关闭时都要验证指纹/密码，开启不需要。</string>
     <string name="cls_threshold">相册 NSFW 判定阈值：%d%%</string>
+    <string name="priv_move">移入</string>
+    <string name="reserve_hint">引擎块常驻预留：%d MB</string>
+    <string name="reserve_title">引擎块常驻（越低越快，占内存越多）</string>
+    <string name="warm_title">引擎保温（闲置后也快，耗电极小）</string>
 </resources>

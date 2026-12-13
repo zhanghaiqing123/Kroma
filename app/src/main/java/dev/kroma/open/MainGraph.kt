@@ -198,7 +198,7 @@ internal fun MainActivity.runGraph() {
     if (p.model == "anima" && !AnimaGen.accepts(File(models.root, "anima_bundle"), p.w, p.h)) {
         val n = AnimaGen.budget(File(models.root, "anima_bundle"))
         status(tr(R.string.anima_size_rule, n)); return }
-    Safety.refuse(p.prompt, p.model)?.let { Logs.add("prompt refused by the filter"); status(it); return }
+    Safety.refuse(p.prompt, p.model, showsAdult())?.let { Logs.add("prompt refused by the filter"); status(it); return }
     val tuned = p.model in setOf("anima", "krea", "moss", "klein", "klein9", "sdxl")
     if (tuned) Advanced.setCustom(p.model, p.custom.takeIf { c -> Custom.list(models.root, p.model).any { it.name == c } } ?: "")
     if (tuned) { Advanced.kind = p.model; Advanced.sampler = p.sampler; Advanced.scheduler = p.scheduler; Advanced.cfg = p.cfg.toFloat(); Advanced.shift = p.shift.toFloat(); Advanced.negative = p.negative }

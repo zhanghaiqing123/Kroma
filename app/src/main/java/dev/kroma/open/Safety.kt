@@ -59,8 +59,9 @@ object Safety {
         else tr(R.string.basis_kroma_s_own_age_setting)
 
     /** Why the prompt is refused (reason, then basis), or null. */
-    fun refuse(prompt: String, model: String): String? {
-        if (off) return null
+    /** [adultOn]=成人开关状态：开着时提示词检查也跳过（用户明确要全量内容，自行担责） */
+    fun refuse(prompt: String, model: String, adultOn: Boolean = false): String? {
+        if (off || adultOn) return null
         val t = norm(prompt)
         return if (youth(prompt) && has(t, SEXUAL))
             tr(R.string.prompt_refused_nreason_it_combines) + minorBasis(model)

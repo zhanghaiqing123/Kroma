@@ -526,4 +526,8 @@
     <string name="nsfw_only">NSFW only in the NSFW category</string>
     <string name="nsfw_hint">Both switches ask for the fingerprint or PIN when they are turned off.</string>
     <string name="cls_threshold">NSFW threshold for the album: %d%%</string>
+    <string name="priv_move">Move to</string>
+    <string name="reserve_hint">Engine block memory reserve: %d MB</string>
+    <string name="reserve_title">Keep engine blocks in memory</string>
+    <string name="warm_title">Keep engine warm (fast after idle, tiny battery cost)</string>
 </resources>

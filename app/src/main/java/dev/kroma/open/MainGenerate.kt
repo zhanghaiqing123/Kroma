@@ -519,11 +519,11 @@ internal fun MainActivity.deliver(bmp: Bitmap, prompt: String, name: String, met
         loraList(model).takeIf { it.isNotEmpty() }?.let { l -> put("loras", org.json.JSONArray().also { a -> l.forEach { (n, p) -> a.put(org.json.JSONObject().put("name", n).put("pct", p)) } }) } }.toString() }.getOrDefault(meta1)
     // an adult who turned adult content on, and a prompt with no word for a minor: the picture is shown whatever the classifier says,
     // so it is not asked. With a minor's word it still runs: a flagged picture is discarded then, for everyone
-    val ask = !(showsAdult() && !Safety.youth(prompt))
-    // no message of its own while the classifier runs: the screen keeps the decoding line; what it finds is told below
-    val p = if (ask) Safety.nsfw(models.root, bmp) else 0f
-    Logs.add(if (ask) "classifier %.3f".format(p) else "classifier skipped (adult setting on, no minor's word)"); lastScore = p
-    if (p >= Safety.THRESHOLD) {
+    // 成人开关 ON：所有检测（分类器、未成年人词）都跳过；OFF：全跑
+    val adultOn = showsAdult()
+    val p = if (!adultOn) Safety.nsfw(models.root, bmp) else 0f
+    Logs.add(if (!adultOn) "classifier %.3f".format(p) else "classifier skipped (adult setting on)"); lastScore = p
+    if (!adultOn && p >= Safety.THRESHOLD) {
         if (Safety.youth(prompt)) {
             Logs.add("picture discarded by the filter")
             runOnUiThread { img.setImageBitmap(null); lastBitmap = null; lastFile = null; buttons() }
@@ -543,7 +543,7 @@ internal fun MainActivity.deliver(bmp: Bitmap, prompt: String, name: String, met
     }
     var f = keep(bmp, name, meta)
     val always = prefs.getBoolean("upscale_always", false) && model != "yue"
-    if (!always) History.save(this, bmp, meta)   // 常驻放大时只存放大图，历史里不会出现两张
+    if (!always) History.save(this, bmp, meta, f)   // 复用 keep 的 PNG，不再压第二次
     // 常驻放大：同步做一次 2x，把结果当作本次的成品（历史、界面、端口都只看到放大图）
     if (always) {
         status(tr(R.string.upscaling_2x))
@@ -558,12 +558,12 @@ internal fun MainActivity.deliver(bmp: Bitmap, prompt: String, name: String, met
                     .put("upscaled_from_w", bmp.width).put("upscaled_from_h", bmp.height).toString()
             }.getOrDefault(meta)
             val upF = keep(upBmp, "kroma_x2_${System.currentTimeMillis() / 1000}", upMeta)
-            History.save(this, upBmp, upMeta)
+            History.save(this, upBmp, upMeta, upF)
             ApiServer.noteFile(upF)   // 端口只返回放大图
             runOnUiThread { img.setImageBitmap(upBmp); lastBitmap = upBmp; lastFile = upF; lastMeta = upMeta; addShot(upF, upMeta); if (!running) buttons() }
             return true
         }
-        History.save(this, bmp, meta)   // 放大失败：回退存原图
+        History.save(this, bmp, meta, f)   // 放大失败：回退存原图（复用已压好的 PNG）
     }
     blurred = null
     runOnUiThread { img.setImageBitmap(bmp); lastBitmap = bmp; lastFile = f; lastMeta = meta; addShot(f, meta); if (!running) buttons() }

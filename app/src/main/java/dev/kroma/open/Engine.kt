@@ -28,6 +28,35 @@ class Engine private constructor(private var h: Long) : AutoCloseable {
         // instead of baking it each time.
         fun dropBaked() { if (loraMode != "bake") bakedNow?.deleteRecursively(); bakedNow = null }
         private fun runs(set: File) = loraMode == "run"
+
+        // ---- 引擎保温：把没驻留进 DSP 的块文件留在页缓存里，闲置后不再冷读 ----
+        @Volatile private var warmFiles: List<File> = emptyList()
+        @Volatile private var warmThread: Thread? = null
+
+        /** openK2 时更新非驻留块清单；开关关着就清空 */
+        fun setWarmTargets(dir: File, resident: Int, nb: Int) {
+            warmFiles = if (!Advanced.keepWarm || resident >= nb) emptyList()
+            else (resident until nb).mapNotNull { i -> File(dir, "weights_b$i.f16").takeIf { it.exists() } }
+            if (warmFiles.isNotEmpty() && warmThread?.isAlive != true) startWarmer()
+        }
+
+        private fun startWarmer() {
+            warmThread = Thread({
+                while (Advanced.keepWarm) {
+                    val files = warmFiles
+                    for (f in files) {
+                        if (!Advanced.keepWarm) return@Thread
+                        runCatching {
+                            java.io.RandomAccessFile(f, "r").use { raf ->
+                                val len = raf.length(); var p = 0L
+                                while (p < len && Advanced.keepWarm) { raf.seek(p); raf.read(); p += 1L shl 20 }
+                            }
+                        }
+                    }
+                    try { Thread.sleep(30_000) } catch (e: InterruptedException) { return@Thread }
+                }
+            }, "engine-warmer").apply { isDaemon = true; priority = Thread.MIN_PRIORITY; start() }
+        }
         /** why the LoRAs could not go the chosen way, for the screen; null when they did */
         @Volatile var loraError: String? = null
         private fun runError(code: Int) = when (code) {
@@ -208,8 +237,10 @@ class Engine private constructor(private var h: Long) : AutoCloseable {
             // with 5.9GB free); three big buffers and the scratch (3.1GB) ran. So all of it stays under 3.3GB.
             val scrMb = (tokens.toLong() * (6144 * 4 + 1536 * 2 + 16384 * 2) * 2) shr 20
             val dspRoom = if (blockMb <= 0) 0 else ((3300 - scrMb - 2 * blockMb) / blockMb).toInt().coerceAtLeast(0)
-            val nres = if (blockMb <= 0) 0 else minOf(((availMb - 3500) / blockMb).toInt(), dspRoom).coerceIn(0, nb)
+            val reserveMb = Advanced.blockReserveMb.toLong()
+            val nres = if (blockMb <= 0) 0 else minOf(((availMb - reserveMb) / blockMb).toInt(), dspRoom).coerceIn(0, nb)
             log("  engine: $nres of $nb blocks kept in memory (${availMb}MB available)")
+            setWarmTargets(dir, nres, nb)
             // a LoRA baked into a copy of the 28 blocks (23GB): only with room for it, else the picture is made without the LoRA.
             // A set ([LoraSet]) is baked exactly, the blocks it does not touch linked, not copied; one that only changes the text
             // path needs no copy at all.

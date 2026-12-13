@@ -25,10 +25,15 @@ object History {
     }
     private fun jsonOf(png: File) = File(png.parentFile, png.nameWithoutExtension + ".json")
 
-    fun save(ctx: Context, bmp: Bitmap, meta: String?): File? = runCatching {
+    fun save(ctx: Context, bmp: Bitmap, meta: String?, source: File? = null): File? = runCatching {
         val ts = System.currentTimeMillis()
         val png = File(dir(ctx), "$ts.png")
-        java.io.FileOutputStream(png).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        if (source != null && source.isFile) {
+            // 复用 keep() 已压好的 PNG（含元数据），省一次全图压缩
+            source.copyTo(png, overwrite = true)
+        } else {
+            java.io.FileOutputStream(png).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
         val m = (meta?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject())
             .put("time", ts)
             .put("source", if (ApiServer.isApi()) "api" else "ui")
@@ -42,7 +47,21 @@ object History {
     fun delete(f: File) { f.delete(); jsonOf(f).delete() }
 
 
-    private val thumbs = object : android.util.LruCache<String, android.graphics.Bitmap>(120) { }
+    private val thumbs = object : android.util.LruCache<String, android.graphics.Bitmap>(240) { }
+
+    /** 单线程解码队列：几十个格子同时绑定时不再各起一个线程抢 CPU（首次进入/切分类卡顿的根因） */
+    private val decoder = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "thumb-decoder").apply { priority = Thread.MIN_PRIORITY }
+    }
+
+    /** 后台解码缩略图，主线程回调；已在缓存里时立即回调 */
+    fun thumbAsync(f: File, done: (android.graphics.Bitmap?) -> Unit) {
+        thumbs.get(f.path)?.let { done(it); return }
+        decoder.execute {
+            val b = thumb(f)
+            android.os.Handler(android.os.Looper.getMainLooper()).post { done(b) }
+        }
+    }
 
     /** 历史列表的缩略图：按目标宽度降采样（图片多时不再整张解码） */
     fun thumb(f: File, target: Int = 240): android.graphics.Bitmap? {
@@ -52,7 +71,7 @@ object History {
             android.graphics.BitmapFactory.decodeFile(f.path, o)
             var s = 1
             while (o.outWidth / (s * 2) >= target) s *= 2
-            val o2 = android.graphics.BitmapFactory.Options().apply { inSampleSize = s }
+            val o2 = android.graphics.BitmapFactory.Options().apply { inSampleSize = s; inPreferredConfig = android.graphics.Bitmap.Config.RGB_565 }
             android.graphics.BitmapFactory.decodeFile(f.path, o2)?.also { thumbs.put(f.path, it) }
         }.getOrNull()
     }

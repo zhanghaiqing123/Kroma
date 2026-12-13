@@ -130,7 +130,8 @@ object ApiServer {
     private fun propsJson(): String {
         val act = MainActivity.instance ?: return "{\"error\":\"Kroma is not running\"}"
         val model = act.prefs.getString("model", "") ?: ""
-        return "{\"model\":\"$model\",\"steps\":${act.prefs.getInt("steps", 8)},\"width\":${act.sizeW},\"height\":${act.sizeH}}" 
+        val st = act.stepsUi.takeIf { it > 0 } ?: act.prefs.getInt("steps", 8)
+        return "{\"model\":\"$model\",\"steps\":$st,\"width\":${act.sizeW},\"height\":${act.sizeH}}" 
     }
 
     private fun generate(ctx: Context, out: BufferedOutputStream, body: ByteArray) {
@@ -187,7 +188,8 @@ object ApiServer {
     /** 请求里的字段优先；没给 / 0 就用 App 当前设置（只给 prompt 就是极简） */
     private fun buildJob(act: MainActivity, req: JSONObject): MainActivity.Job {
         val model = req.optString("model", "").ifEmpty { act.prefs.getString("model", "") ?: "krea" }
-        val steps = req.optInt("steps", 0).takeIf { it > 0 } ?: act.prefs.getInt("steps", 8)
+        // 极简模式读界面滑块的实时值（滞后会导致端口一直用上一次点生成时的旧配置）
+        val steps = req.optInt("steps", 0).takeIf { it > 0 } ?: act.stepsUi.takeIf { it > 0 } ?: act.prefs.getInt("steps", 8)
         val w0 = req.optInt("width", 0)
         val h0 = req.optInt("height", 0)
         val size = req.optInt("size", 0)

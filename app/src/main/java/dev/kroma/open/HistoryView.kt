@@ -161,12 +161,39 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
         fill()
     }
     val favBtn = act3(tr(R.string.history_fav)) { for (f in sel) History.setFav(f, true); selecting = false; sel.clear(); fill() }
-    val privBtn = act3(tr(R.string.priv_add)) { for (f in sel) PrivateAlbum.markPrivate(f, true); selecting = false; sel.clear(); fill() }
+    // 批量「移入」：隐私 / 写实 / 动漫 / 3D / NSFW / 未分类，补全或修正自动分类
+    val moveBtn = act3(tr(R.string.priv_move)) {
+        val names = listOf(tr(R.string.priv_title), "写实", "动漫", "3D", "NSFW", tr(R.string.cls_uncat))
+        AlertDialog.Builder(this).setTitle(tr(R.string.priv_move) + "（${sel.size}）").setItems(names.toTypedArray()) { _, k ->
+            val files = ArrayList(sel)
+            when (k) {
+                0 -> for (f in files) PrivateAlbum.markPrivate(f, true)
+                in 1..4 -> {
+                    val cat = listOf("", AlbumClassify.PHOTO, AlbumClassify.ANIME, AlbumClassify.THREE_D, AlbumClassify.NSFW)[k]
+                    for (f in files) if (AlbumClassify.moveTo(f, cat, History.dir(this))) PrivateAlbum.markPrivate(f, false)
+                }
+                else -> {
+                    val root = History.dir(this)
+                    for (f in files) {
+                        val dst = File(root, f.name)
+                        if (f.parentFile != root) {
+                            runCatching {
+                                if (f.renameTo(dst)) File(f.parentFile, f.nameWithoutExtension + ".json").renameTo(File(root, f.nameWithoutExtension + ".json"))
+                            }
+                            AlbumClassify.setCategory(dst, AlbumClassify.NONE)
+                        } else AlbumClassify.setCategory(f, AlbumClassify.NONE)
+                    }
+                    History.invalidate()
+                }
+            }
+            selecting = false; sel.clear(); fill()
+        }.setNegativeButton(tr(R.string.cancel), null).show().also { it.setCanceledOnTouchOutside(false) }
+    }
     val delBtn = act3(tr(R.string.tr_delete_ok)) { for (f in sel) History.delete(f); selecting = false; sel.clear(); fill() }
     // 多选分享：打成 ZIP 再分享（ColorOS 的 chooser 对 SEND_MULTIPLE 经常不弹）
     val shareBtn = act3(tr(R.string.share)) { shareZip(sel) { selecting = false; sel.clear(); fill() } }
     val zipBtn = act3("ZIP") { shareZip(sel) { selecting = false; sel.clear(); fill() } }
-    for ((i, v) in listOf(allBtn, favBtn, privBtn, delBtn, shareBtn, zipBtn).withIndex()) {
+    for ((i, v) in listOf(allBtn, favBtn, moveBtn, delBtn, shareBtn, zipBtn).withIndex()) {
         bar.addView(v, LinearLayout.LayoutParams(0, px(38), 1f).apply { if (i > 0) marginStart = px(5) })
     }
 
@@ -237,17 +264,30 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit) {
             .onSuccess { android.widget.Toast.makeText(this, tr(R.string.saved), android.widget.Toast.LENGTH_SHORT).show() }
             .onFailure { android.widget.Toast.makeText(this, it.message ?: "error", android.widget.Toast.LENGTH_LONG).show() }
     }
-    val cls = act(tr(R.string.cls_set)) {
-        val cats = arrayOf(AlbumClassify.PHOTO, AlbumClassify.ANIME, AlbumClassify.THREE_D, AlbumClassify.NSFW)
-        AlertDialog.Builder(this).setTitle(tr(R.string.cls_set)).setItems(cats.map { AlbumClassify.label(it) }.toTypedArray()) { _, k ->
-            AlbumClassify.setCategory(f, cats[k]); dlg.dismiss(); onChanged()
+    // 「移入」：隐私 / 写实 / 动漫 / 3D / NSFW / 未分类，一次完成分类与移动
+    val cls = act(tr(R.string.priv_move)) {
+        val names = listOf(tr(R.string.priv_title), "写实", "动漫", "3D", "NSFW", tr(R.string.cls_uncat))
+        AlertDialog.Builder(this).setTitle(tr(R.string.priv_move)).setItems(names.toTypedArray()) { _, k ->
+            when (k) {
+                0 -> PrivateAlbum.markPrivate(f, true)                    // 隐私：加标记
+                in 1..4 -> {
+                    val cat = listOf("", AlbumClassify.PHOTO, AlbumClassify.ANIME, AlbumClassify.THREE_D, AlbumClassify.NSFW)[k]
+                    if (AlbumClassify.moveTo(f, cat, History.dir(this))) PrivateAlbum.markPrivate(f, false)
+                }
+                else -> {                                                 // 未分类：从分类文件夹放回 history 根目录
+                    val dst = File(History.dir(this), f.name)
+                    if (f.parentFile != History.dir(this)) {
+                        runCatching { f.renameTo(dst).also { ok -> if (ok) File(f.parentFile, f.nameWithoutExtension + ".json").renameTo(File(History.dir(this), f.nameWithoutExtension + ".json")) } }
+                        AlbumClassify.setCategory(dst, AlbumClassify.NONE)
+                    } else AlbumClassify.setCategory(f, AlbumClassify.NONE)
+                    History.invalidate()
+                }
+            }
+            dlg.dismiss(); onChanged()
         }.setNegativeButton(tr(R.string.cancel), null).show().also { it.setCanceledOnTouchOutside(false) }
     }
-    val priv = act(if (PrivateAlbum.isPrivate(f)) tr(R.string.priv_remove) else tr(R.string.priv_add)) {
-        PrivateAlbum.markPrivate(f, !PrivateAlbum.isPrivate(f)); dlg.dismiss(); onChanged()
-    }
     val del = act(tr(R.string.tr_delete_ok)) { History.delete(f); dlg.dismiss(); onChanged() }
-    for ((i, v) in listOf(copy, fav, save, cls, priv, del).withIndex()) {
+    for ((i, v) in listOf(copy, fav, save, cls, del).withIndex()) {
         bar.addView(v, LinearLayout.LayoutParams(0, px(40), 1f).apply { if (i > 0) marginStart = px(4) })
     }
     col.addView(bar)
@@ -310,12 +350,9 @@ internal class HistAdapter(private val act: MainActivity, private val l: Listene
         h.iv.background = act.round(if (selecting && sel.contains(f)) act.ACCENT else act.CARD, 10)
         h.iv.setOnClickListener { l.onClick(f) }
         h.iv.setOnLongClickListener { l.onLong(f); true }
-        val cached = History.thumb(f)
-        if (cached != null) h.iv.setImageBitmap(cached)
-        else Thread {
-            val b = History.thumb(f) ?: return@Thread
-            act.runOnUiThread { if (h.iv.tag === f) h.iv.setImageBitmap(b) }
-        }.start()
+        History.thumbAsync(f) { b ->
+            if (b != null && h.iv.tag === f) h.iv.setImageBitmap(b)
+        }
     }
 
     override fun getItemCount() = items.size

@@ -263,7 +263,11 @@ object MossText {
     /** the encoder's output for [ids] (the same ids and folder as last time: the kept one) */
     fun hidden(qteDir: File, ids: IntArray, log: (String) -> Unit = {}, onProgress: ((Int, Int) -> Unit)? = null): Pair<FloatArray, Int> {
         val key = qteDir.absolutePath + ":" + ids.joinToString(",")
-        synchronized(this) { if (key == lastKey) last?.let { log("  text encoder: the same prompt, kept"); return it to ids.size } }
+        synchronized(this) { if (key == lastKey) last?.let {
+            log("  text encoder: the same prompt, kept")
+            GenStats.stage("te", 0L); GenStats.stage("te_tokens", ids.size.toLong())   // 缓存命中：编码 0 秒，token 数照记
+            return it to ids.size
+        } }
         val t0 = System.currentTimeMillis()
         val h = (Engine.openQte(qteDir) ?: error("the text encoder could not open $qteDir")).use { it.encode(ids) { d, n -> onProgress?.invoke(d, n) } }
         val teMs = System.currentTimeMillis() - t0

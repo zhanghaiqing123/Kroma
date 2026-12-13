@@ -448,6 +448,7 @@ internal fun MainActivity.makeMoss(root: File, prompt: String, steps0: Int, seed
     val turboDir = File(b, if (tune0.sampler == "turbo4") "turbo4" else "turbo8")
     val tune = if (turbo) Advanced.Tuning("euler", "simple", 5.0, 1.0, "") else tune0
     Logs.add("moss: ${if (turbo) turboDir.name + " · " else ""}${tune.sampler}/${tune.scheduler}, shift ${tune.shift}, cfg ${tune.cfg}")
+    val tFlow = System.currentTimeMillis()
     val x0 = MossGen(eng) { Logs.add(it) }.use { g ->
         // the turbo's pair first, the user's own after it
         val mine = loras.mapNotNull { (n, p) -> File(root, "lora/moss/$n").takeIf { it.isDirectory }?.let { it to p / 100f } }
@@ -476,10 +477,11 @@ internal fun MainActivity.makeMoss(root: File, prompt: String, steps0: Int, seed
         g.generateFlow(hid, t, neg?.first, neg?.second ?: 0, gh, gw, seed, Sched.forSampler(tune.sampler, steps, tune.shift, tune.scheduler), tune.sampler,
             tune.cfg.toFloat(), { stopRequested }, preview, onStep)
     }
+    GenStats.stage("dit", System.currentTimeMillis() - tFlow)   // 含 refiner + 去噪步（refiner 已单列）
     if (stopRequested) { status(tr(R.string.stopped)); return false }
     status(tr(R.string.decoding))
     val tVae = System.currentTimeMillis()
-    val bmp = MossGen.decode(x0, gh, gw, File(b, "vae")).also { Logs.add("  vae ${System.currentTimeMillis() - tVae}ms") }
+    val bmp = MossGen.decode(x0, gh, gw, File(b, "vae")).also { Logs.add("  vae ${System.currentTimeMillis() - tVae}ms"); GenStats.stage("vae", System.currentTimeMillis() - tVae) }
     val meta = org.json.JSONObject().apply {
         put("model", modelName(chip!!, "moss", weightFmt("moss"))); put("model_id", "moss"); put("app", "Kroma"); put("ai_generated", true)
         put("prompt", prompt); put("seed", seed); put("steps", steps); put("width", w); put("height", h)

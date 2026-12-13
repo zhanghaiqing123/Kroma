@@ -22,10 +22,15 @@ object GenStats {
     @Volatile var teMs = 0L
     @Volatile var refinerMs = 0L
     @Volatile var teTokens = 0
+    /** 生图主体（DiT 块循环）与 VAE 的耗时；由各 make* 在收尾时补（拿不到就留 0，信息里跳过） */
+    @Volatile var ditMs = 0L
+    @Volatile var vaeMs = 0L
     fun stage(kind: String, ms: Long) { synchronized(this) {
         if (kind == "te") teMs = ms
         if (kind == "refiner") refinerMs = ms
         if (kind == "te_tokens") teTokens = ms.toInt()
+        if (kind == "dit") ditMs = ms
+        if (kind == "vae") vaeMs = ms
     } }
 
     private fun battery(ctx: Context): Float? =
@@ -36,6 +41,7 @@ object GenStats {
         val app = ctx.applicationContext
         val g = ++gen
         t0 = System.currentTimeMillis()
+        synchronized(this) { teMs = 0L; refinerMs = 0L; teTokens = 0 }   // 每张图从零开始，上一张的旧值不能漏进来
         synchronized(temps) { temps.clear(); battery(app)?.let { temps.add(it) } }
         thread(isDaemon = true, name = "genstats") {
             while (gen == g) {
@@ -60,6 +66,8 @@ object GenStats {
             if (teMs > 0) put("text_encoder_s", Math.round(teMs / 100.0) / 10.0)
             if (refinerMs > 0) put("refiner_s", Math.round(refinerMs / 100.0) / 10.0)
             if (teTokens > 0) put("prompt_tokens", teTokens)
+            ditMs.takeIf { it > 0 }?.let { put("dit_s", Math.round(it / 100.0) / 10.0) }
+            vaeMs.takeIf { it > 0 }?.let { put("vae_s", Math.round(it / 100.0) / 10.0) }
             if (all.isNotEmpty()) {
                 put("battery_start_c", all.first().toDouble()); put("battery_end_c", all.last().toDouble())
                 put("battery_avg_c", Math.round(all.average() * 10) / 10.0)

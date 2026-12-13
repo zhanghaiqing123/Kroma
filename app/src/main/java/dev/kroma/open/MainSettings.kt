@@ -295,7 +295,9 @@ internal fun MainActivity.settings() {
             }
         })
     }
-    val clsRow = column(note(tr(R.string.cls_hint)), classify, thTv, thSb).apply { setPadding(0, px(8), 0, 0) }
+    // 严格分类：两个视角各判一次，一致才归类（更准，稍慢）
+    val strict = toggle(tr(R.string.cls_strict), Advanced.strictClassify) { Advanced.strictClassify = it; it }
+    val clsRow = column(note(tr(R.string.cls_hint)), classify, strict.view, thTv, thSb).apply { setPadding(0, px(8), 0, 0) }
     // 引擎块常驻预留：1500–4000MB，默认 3500。越低越快但占内存越多
     val resTv = note(tr(R.string.reserve_hint).format(Advanced.blockReserveMb), 13f)
     val resSb = android.widget.SeekBar(this).apply {
@@ -598,8 +600,9 @@ fun MainActivity.classifyAlbum() {
                     if (p >= Safety.albumThreshold(this)) cat = AlbumClassify.NSFW
                 }
                 if (cat == AlbumClassify.NONE) {
-                    val r = runCatching { ClipClassifier.classify(this, root, bmp) }.getOrNull()
-                    if (r != null) cat = r.first
+                    val r = runCatching { ClipClassifier.classify(this, root, bmp, Advanced.strictClassify) }.getOrNull()
+                    // 严格模式不一致 → null；单次模式差距 < MARGIN → 置信不足：都归未分类
+                    if (r != null && r.second?.let { it >= ClipClassifier.MARGIN } != false) cat = r.first
                 }
                 if (cat != AlbumClassify.NONE) { AlbumClassify.setCategory(f, cat); done++ }
             }

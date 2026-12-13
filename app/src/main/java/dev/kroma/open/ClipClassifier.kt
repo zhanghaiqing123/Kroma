@@ -40,7 +40,7 @@ object ClipClassifier {
     fun modelFile(root: File) = File(root, "onnx/$MODEL")
 
     /** 图像向量（已归一化） */
-    fun embed(ctx: android.content.Context, root: File, bmp: Bitmap): FloatArray? {
+    fun embed(ctx: android.content.Context, root: File, bmp: Bitmap, fit: Boolean = false): FloatArray? {
         val f = modelFile(root)
         if (!f.isFile) return null
         val env = OrtEnvironment.getEnvironment()
@@ -48,9 +48,9 @@ object ClipClassifier {
             sess?.takeIf { sessPath == f.absolutePath } ?: env.createSession(f.absolutePath, OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) })
                 .also { sess?.close(); sess = it; sessPath = f.absolutePath }
         }
-        // CLIP 的预处理：resize 到 224，短边居中裁剪，再归一化
+        // CLIP 的预处理：默认「放大后中心裁剪」；fit=true 用「整图缩放不裁」（严格模式的第二视角）
         val w = bmp.width; val h = bmp.height
-        val scale = maxOf(SIZE.toFloat() / w, SIZE.toFloat() / h)
+        val scale = if (fit) SIZE.toFloat() / minOf(w, h) else maxOf(SIZE.toFloat() / w, SIZE.toFloat() / h)
         val sw = maxOf(SIZE, (w * scale).toInt()); val sh = maxOf(SIZE, (h * scale).toInt())
         val scaled = Bitmap.createScaledBitmap(bmp, sw, sh, true)
         val x = (sw - SIZE) / 2; val y = (sh - SIZE) / 2
@@ -82,18 +82,44 @@ object ClipClassifier {
         return v
     }
 
-    /** 分类结果：类别 + 分数 */
-    fun classify(ctx: android.content.Context, root: File, bmp: Bitmap): Pair<String, Float>? {
-        val ts = loadTexts(ctx) ?: return null
-        val iv = embed(ctx, root, bmp) ?: return null
+    /** 单视角分类：类别索引 + 与文本向量的余弦分数 */
+    private fun classifyOne(ts: Array<FloatArray>, iv: FloatArray): Pair<Int, Float> {
         var best = 0; var bestScore = -2f
         for (i in ts.indices) {
             var dot = 0f
             for (k in 0 until 512) dot += iv[k] * ts[i][k]
             if (dot > bestScore) { bestScore = dot; best = i }
         }
-        return CATS[best] to bestScore
+        return best to bestScore
     }
+
+    /**
+     * 分类结果：类别 + 置信分。
+     * strict=false：单视角（中心裁剪），score = top1 − top2 的差距；差距 < MARGIN 时调用方应归未分类。
+     * strict=true：两个不同视角（中心裁剪 + 整图缩放）各判一次，一致才返回该类（score=null 表示严格模式通过）；
+     *             不一致返回 null = 未分类。
+     */
+    fun classify(ctx: android.content.Context, root: File, bmp: Bitmap, strict: Boolean = false): Pair<String, Float?>? {
+        val ts = loadTexts(ctx) ?: return null
+        val iv1 = embed(ctx, root, bmp, fit = false) ?: return null
+        val (best, bestScore) = classifyOne(ts, iv1)
+        if (strict) {
+            val iv2 = embed(ctx, root, bmp, fit = true) ?: return null
+            val (best2, _) = classifyOne(ts, iv2)
+            return if (best2 == best) CATS[best] to null else null
+        }
+        var second = -2f
+        for (i in ts.indices) {
+            if (i == best) continue
+            var dot = 0f
+            for (k in 0 until 512) dot += iv1[k] * ts[i][k]
+            if (dot > second) second = dot
+        }
+        return CATS[best] to (bestScore - second)
+    }
+
+    /** top1 − top2 低于这个差距视为"瞎猜"，归未分类 */
+    const val MARGIN = 0.02f
 
     /** 与 assets 里的文本向量顺序一致 */
     val CATS = arrayOf(AlbumClassify.PHOTO, AlbumClassify.ANIME, AlbumClassify.THREE_D)

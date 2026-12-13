@@ -47,9 +47,14 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
     val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     val title = text(if (privateMode) tr(R.string.priv_title) else tr(R.string.history_title), 20f, true)
     head.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-    if (!privateMode) head.addView(smallBtn(tr(R.string.priv_title)) { PrivateAlbum.askAuth(this) { historyDialog(true) } }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
-    head.addView(smallBtn(tr(R.string.history_select)) { selecting = !selecting; if (!selecting) sel.clear(); fill() })
-    head.addView(smallBtn(tr(R.string.close)) { dlg.dismiss() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(6) })
+    // 小按钮：9sp、紧内边距，四个都塞得下（隐私相册 / 分类 / 选择 / 关闭）
+    fun headBtn(label: String, on: () -> Unit) = smallBtn(label, on).apply {
+        textSize = 9f; setPadding(px(4), px(2), px(4), px(2)); includeFontPadding = false
+    }
+    if (!privateMode) head.addView(headBtn(tr(R.string.priv_title)) { PrivateAlbum.askAuth(this) { historyDialog(true) } }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(4) })
+    if (!privateMode) head.addView(headBtn(tr(R.string.cls_scan)) { classifyAlbum() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(4) })
+    head.addView(headBtn(tr(R.string.history_select)) { selecting = !selecting; if (!selecting) sel.clear(); fill() })
+    head.addView(headBtn(tr(R.string.close)) { dlg.dismiss() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(4) })
     root.addView(head)
 
     val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(8), 0, px(6)) }

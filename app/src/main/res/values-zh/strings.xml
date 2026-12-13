@@ -536,4 +536,5 @@
     <string name="opt_light">"浅色模式"</string>
     <string name="trial_anima_first">"此芯片为试验性支持。请先试用 Anima：如果 Anima 无法运行，其他模型也无法运行。"</string>
     <string name="info_finetune_s" formatted="false">"微调模型：%s"</string>upstream/main
+    <string name="cls_strict">严格分类（判断两次，一致才归类，更准但稍慢）</string>
 </resources>

@@ -536,4 +536,5 @@
     <string name="opt_light">"Light mode"</string>
     <string name="trial_anima_first">"Trial support on this chip. Try Anima first: if Anima fails here, the other models will not work either."</string>
     <string name="info_finetune_s" formatted="false">"Fine-tune: %s"</string>upstream/main
+    <string name="cls_strict">Strict classification (two views must agree; slower, fewer mistakes)</string>
 </resources>

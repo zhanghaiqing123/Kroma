@@ -85,6 +85,8 @@ object Advanced {
     var blockReserveMb: Int get() = p.getInt("block_reserve_mb", 3500).coerceIn(1500, 4000); set(v) { p.edit().putInt("block_reserve_mb", v.coerceIn(1500, 4000)).apply() }
     /** 引擎保温：后台轻触非驻留块文件，防止闲置后页缓存被逐出（耗电极小，默认关） */
     var keepWarm: Boolean get() = p.getBoolean("engine_keep_warm", false); set(v) { p.edit().putBoolean("engine_keep_warm", v).apply() }
+    /** 相册严格分类：两个视角各判一次，一致才归类（更准，稍慢） */
+    var strictClassify: Boolean get() = p.getBoolean("album_strict", false); set(v) { p.edit().putBoolean("album_strict", v).apply() }
     /** what a fine-tune is converted to: "f16" (as the model was made), "q8" (half the size), "i8" (INT8 W8A8: half the size and
      *  faster on the NPU) or "q4" (a quarter, lower quality) */
     var convertFormat: String

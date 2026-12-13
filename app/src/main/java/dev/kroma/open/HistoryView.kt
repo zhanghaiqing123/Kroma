@@ -113,8 +113,13 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
             if (!selecting) { selecting = true; sel.add(f) }
             fill()
         }
+        override fun onLoadMore() { shown += 60; fill() }
     })
     rv.adapter = adapter
+    (rv.layoutManager as androidx.recyclerview.widget.GridLayoutManager).spanSizeLookup =
+        object : androidx.recyclerview.widget.GridLayoutManager.SpanSizeLookup() {
+            override fun getSpanSize(position: Int): Int = if (position >= adapter.items.size) 3 else 1   // footer 跨满一行
+        }
     val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE; setPadding(0, px(6), 0, 0) }
     root.addView(bar)
 
@@ -157,7 +162,7 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
                     else History.list(this, if (favOnly) History.FAV else History.ALL, modelFilter, loraFilter, apiOnly, category = catFilter, uncategorized = uncategorized)
         adapter.selecting = selecting
         adapter.sel = sel.toSet()
-        adapter.submit(files.take(shown))
+        adapter.submit(files.take(shown), files.size > shown, files.size - shown)
         if (files.isEmpty()) title.text = if (selecting) "${tr(R.string.history_selected)} ${sel.size}" else tr(R.string.history_title)
     }
 
@@ -347,15 +352,28 @@ internal fun historyInfo(m: JSONObject): String {
 
 /** RecyclerView 适配器：缩略图后台降采样，选中只重绘对应项 */
 internal class HistAdapter(private val act: MainActivity, private val l: Listener) : androidx.recyclerview.widget.RecyclerView.Adapter<HistAdapter.VH>() {
-    interface Listener { fun onClick(f: File); fun onLong(f: File) }
+    interface Listener { fun onClick(f: File); fun onLong(f: File); fun onLoadMore() }
     var items: List<File> = emptyList()
     var selecting = false
     var sel: Set<File> = emptySet()
-    class VH(val iv: android.widget.ImageView) : androidx.recyclerview.widget.RecyclerView.ViewHolder(iv)
+    var hasMore = false                       // 还有没显示完的：末尾出「加载更多」
+    var hiddenCount = 0                       // 未显示的张数（按钮文字用）
+    class VH(val v: android.view.View) : androidx.recyclerview.widget.RecyclerView.ViewHolder(v)
 
-    fun submit(list: List<File>) { items = list; notifyDataSetChanged() }
+    fun submit(list: List<File>, more: Boolean, hidden: Int) { items = list; hasMore = more; hiddenCount = hidden; notifyDataSetChanged() }
+
+    override fun getItemCount() = items.size + if (hasMore) 1 else 0
+    override fun getItemViewType(position: Int) = if (position < items.size) 0 else 1
 
     override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int): VH {
+        if (viewType == 1) {
+            val tv = android.widget.TextView(parent.context).apply {
+                textSize = 12f; gravity = android.view.Gravity.CENTER; setPadding(0, act.px(10), 0, act.px(10))
+                setTextColor(act.MUTED)
+                layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            return VH(tv)
+        }
         val iv = android.widget.ImageView(parent.context).apply {
             scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
             act.let { a -> setPadding(a.px(2), a.px(2), a.px(2), a.px(2)) }
@@ -367,16 +385,21 @@ internal class HistAdapter(private val act: MainActivity, private val l: Listene
     }
 
     override fun onBindViewHolder(h: VH, position: Int) {
+        if (position >= items.size) {   // footer：加载更多
+            (h.v as TextView).text = tr(R.string.history_load_more) + "（${items.size} / ${items.size + hiddenCount}）"
+            h.v.setOnClickListener { l.onLoadMore() }
+            return
+        }
         val f = items[position]
-        h.iv.tag = f
-        h.iv.setImageBitmap(null)
-        h.iv.background = act.round(if (selecting && sel.contains(f)) act.ACCENT else act.CARD, 10)
-        h.iv.setOnClickListener { l.onClick(f) }
-        h.iv.setOnLongClickListener { l.onLong(f); true }
+        val iv = h.v as android.widget.ImageView
+        iv.tag = f
+        iv.setImageBitmap(null)
+        iv.background = act.round(if (selecting && sel.contains(f)) act.ACCENT else act.CARD, 10)
+        iv.setOnClickListener { l.onClick(f) }
+        iv.setOnLongClickListener { l.onLong(f); true }
         History.thumbAsync(f) { b ->
-            if (b != null && h.iv.tag === f) h.iv.setImageBitmap(b)
+            if (b != null && iv.tag === f) iv.setImageBitmap(b)
         }
     }
 
-    override fun getItemCount() = items.size
 }

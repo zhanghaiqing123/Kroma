@@ -94,20 +94,14 @@ object ClipClassifier {
     }
 
     /**
-     * 分类结果：类别 + 置信分。
-     * strict=false：单视角（中心裁剪），score = top1 − top2 的差距；差距 < MARGIN 时调用方应归未分类。
-     * strict=true：两个不同视角（中心裁剪 + 整图缩放）各判一次，一致才返回该类（score=null 表示严格模式通过）；
-     *             不一致返回 null = 未分类。
+     * 分类结果：类别 + 置信分（top1 − top2 的余弦差距）。
+     * strict=true：中心裁剪与整图缩放两个视角各判一次，一致且差距达 MARGIN 才返回；否则 null = 未分类。
+     * strict=false：单视角；差距 < MARGIN 返回 null = 未分类。
      */
     fun classify(ctx: android.content.Context, root: File, bmp: Bitmap, strict: Boolean = false): Pair<String, Float?>? {
         val ts = loadTexts(ctx) ?: return null
         val iv1 = embed(ctx, root, bmp, fit = false) ?: return null
         val (best, bestScore) = classifyOne(ts, iv1)
-        if (strict) {
-            val iv2 = embed(ctx, root, bmp, fit = true) ?: return null
-            val (best2, _) = classifyOne(ts, iv2)
-            return if (best2 == best) CATS[best] to null else null
-        }
         var second = -2f
         for (i in ts.indices) {
             if (i == best) continue
@@ -115,11 +109,18 @@ object ClipClassifier {
             for (k in 0 until 512) dot += iv1[k] * ts[i][k]
             if (dot > second) second = dot
         }
-        return CATS[best] to (bestScore - second)
+        val margin = bestScore - second
+        if (margin < MARGIN) return null
+        if (strict) {
+            val iv2 = embed(ctx, root, bmp, fit = true) ?: return null
+            val (best2, _) = classifyOne(ts, iv2)
+            if (best2 != best) return null
+        }
+        return CATS[best] to margin
     }
 
-    /** top1 − top2 低于这个差距视为"瞎猜"，归未分类 */
-    const val MARGIN = 0.02f
+    /** top1 − top2 低于这个差距视为"瞎猜"，归未分类（按实测校准：正确分类的差距多在 0.01–0.03） */
+    const val MARGIN = 0.005f
 
     /** 与 assets 里的文本向量顺序一致 */
     val CATS = arrayOf(AlbumClassify.PHOTO, AlbumClassify.ANIME, AlbumClassify.THREE_D)

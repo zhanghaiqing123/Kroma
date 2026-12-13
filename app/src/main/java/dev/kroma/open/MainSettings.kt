@@ -595,7 +595,7 @@ fun MainActivity.classifyAlbum() {
             val bmp = runCatching { BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 }) }.getOrNull()
             if (bmp != null) {
                 var cat = AlbumClassify.NONE
-                if (nsfwModel.isFile && !showsAdult()) {   // 成人开关 ON：分类时也跳过 NSFW 检测
+                if (nsfwModel.isFile) {   // 打标签功能：无论成人开关，都要标出 NSFW 才能归类/隐藏
                     val p = runCatching { Safety.nsfw(root, bmp) }.getOrDefault(0f)
                     if (p >= Safety.albumThreshold(this)) cat = AlbumClassify.NSFW
                 }

@@ -45,16 +45,19 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
     fun pickCat(cat: String) { catFilter = cat; uncategorized = false; shown = 60; paintChips(); fill() }
 
     val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-    val title = text(if (privateMode) tr(R.string.priv_title) else tr(R.string.history_title), 20f, true)
-    head.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-    // 小按钮：9sp、紧内边距，四个都塞得下（隐私相册 / 分类 / 选择 / 关闭）
+    val title = text(if (privateMode) tr(R.string.priv_title) else tr(R.string.history_title), 18f, true).apply { setPadding(0, 0, px(8), 0) }
+    head.addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    // 四个按钮一样大：等分剩余宽度、固定 30dp 高、单行省略号（文字超出不换行不撑开）
     fun headBtn(label: String, on: () -> Unit) = smallBtn(label, on).apply {
-        textSize = 9f; setPadding(px(4), px(2), px(4), px(2)); includeFontPadding = false
+        textSize = 10f; minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
+        setPadding(px(4), 0, px(4), 0); includeFontPadding = false
+        gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
     }
-    if (!privateMode) head.addView(headBtn(tr(R.string.priv_title)) { PrivateAlbum.askAuth(this) { historyDialog(true) } }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(4) })
-    if (!privateMode) head.addView(headBtn(tr(R.string.cls_scan)) { classifyAlbum() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(4) })
-    head.addView(headBtn(tr(R.string.history_select)) { selecting = !selecting; if (!selecting) sel.clear(); fill() })
-    head.addView(headBtn(tr(R.string.close)) { dlg.dismiss() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(4) })
+    val headLp: (Int) -> LinearLayout.LayoutParams = { end -> LinearLayout.LayoutParams(0, px(30), 1f).apply { if (end > 0) marginStart = px(4) } }
+    if (!privateMode) head.addView(headBtn(tr(R.string.priv_title)) { PrivateAlbum.askAuth(this) { historyDialog(true) } }, headLp(1))
+    if (!privateMode) head.addView(headBtn(tr(R.string.cls_scan)) { classifyAlbum() }, headLp(1))
+    head.addView(headBtn(tr(R.string.history_select)) { selecting = !selecting; if (!selecting) sel.clear(); fill() }, headLp(if (!privateMode) 1 else 0))
+    head.addView(headBtn(tr(R.string.close)) { dlg.dismiss() }, headLp(0))
     root.addView(head)
 
     val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(8), 0, px(6)) }
@@ -230,7 +233,9 @@ private fun MainActivity.shareZip(files: Collection<File>, after: () -> Unit) {
 }
 
 private fun MainActivity.smallBtn(label: String, on: () -> Unit): TextView = button(label) { on() }.apply {
-    setTextSize(10f); minHeight = 0; minimumHeight = 0; setAllCaps(false); setPadding(px(6), px(4), px(6), px(4))
+    setTextSize(10f); minHeight = 0; minimumHeight = 0
+    minWidth = 0; minimumWidth = 0            // Material Button 默认 88dp 最小宽，会挤掉标题
+    setAllCaps(false); setPadding(px(6), px(4), px(6), px(4))
 }
 
 private fun MainActivity.chip(label: String): TextView = TextView(this).apply {

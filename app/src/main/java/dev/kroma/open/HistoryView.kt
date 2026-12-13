@@ -182,6 +182,7 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
                             }
                             AlbumClassify.setCategory(dst, AlbumClassify.NONE)
                         } else AlbumClassify.setCategory(f, AlbumClassify.NONE)
+                        PrivateAlbum.markPrivate(if (dst.isFile) dst else f, false)   // 移出隐私相册
                     }
                     History.invalidate()
                 }
@@ -274,12 +275,13 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit) {
                     val cat = listOf("", AlbumClassify.PHOTO, AlbumClassify.ANIME, AlbumClassify.THREE_D, AlbumClassify.NSFW)[k]
                     if (AlbumClassify.moveTo(f, cat, History.dir(this))) PrivateAlbum.markPrivate(f, false)
                 }
-                else -> {                                                 // 未分类：从分类文件夹放回 history 根目录
+                else -> {                                                 // 未分类：放回 history 根目录，同时移出隐私相册
                     val dst = File(History.dir(this), f.name)
                     if (f.parentFile != History.dir(this)) {
                         runCatching { f.renameTo(dst).also { ok -> if (ok) File(f.parentFile, f.nameWithoutExtension + ".json").renameTo(File(History.dir(this), f.nameWithoutExtension + ".json")) } }
                         AlbumClassify.setCategory(dst, AlbumClassify.NONE)
                     } else AlbumClassify.setCategory(f, AlbumClassify.NONE)
+                    PrivateAlbum.markPrivate(if (dst.isFile) dst else f, false)
                     History.invalidate()
                 }
             }

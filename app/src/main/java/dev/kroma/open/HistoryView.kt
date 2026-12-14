@@ -203,7 +203,13 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
             selecting = false; sel.clear(); fill()
         }.setNegativeButton(tr(R.string.cancel), null).show().also { it.setCanceledOnTouchOutside(false) }
     }
-    val delBtn = act3(tr(R.string.tr_delete_ok)) { for (f in sel) History.delete(f); selecting = false; sel.clear(); fill() }
+    // 多选删除跳过收藏的（单张预览的删除不受影响，任何地方仍可删收藏图）
+    val delBtn = act3(tr(R.string.tr_delete_ok)) {
+        var skipped = 0
+        for (f in sel) if (History.fav(f)) skipped++ else History.delete(f)
+        if (skipped > 0) android.widget.Toast.makeText(this, tr(R.string.history_kept_favorites, skipped), android.widget.Toast.LENGTH_SHORT).show()
+        selecting = false; sel.clear(); fill()
+    }
     // 多选分享：打成 ZIP 再分享（ColorOS 的 chooser 对 SEND_MULTIPLE 经常不弹）
     val shareBtn = act3(tr(R.string.share)) { shareZip(sel) { selecting = false; sel.clear(); fill() } }
     val zipBtn = act3("ZIP") { shareZip(sel) { selecting = false; sel.clear(); fill() } }

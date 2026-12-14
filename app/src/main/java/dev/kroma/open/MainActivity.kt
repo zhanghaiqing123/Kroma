@@ -57,11 +57,65 @@ class MainActivity : Activity() {
     @Volatile internal var stepsUi = 8
     /** 界面当前的尺寸（自定义滑块的实时值；API 极简模式用） */
     @Volatile internal var sizeUi = 0 to 0
+
+    /** 第 9 项：每模型步数记忆键（微调再加 @名字） */
+    internal fun stepsKey(model: String): String {
+        val k = Advanced.kindOf(model); val c = Advanced.custom(k)
+        return if (c.isEmpty()) "steps_$k" else "steps_$k@$c"
+    }
+    /** 模型的常规默认步数（换模型/恢复默认时用） */
+    internal fun usualSteps(model: String): Int {
+        val was = Advanced.kind; Advanced.kind = Advanced.kindOf(model)
+        try { return when {
+            model == "sdxl" -> 25
+            model == "anima" -> Advanced.defaults().steps
+            model == "krea" -> if (Advanced.custom("krea").isEmpty()) 8 else Advanced.defaults().steps
+            model == "klein" || model == "klein9" -> Advanced.defaults().steps
+            model == "moss" -> Advanced.defaults().steps
+            else -> 8
+        } } finally { Advanced.kind = was }
+    }
+    /** 第 9 项：每模型的比例/尺寸记忆（JSON：ratio / w / h）；MOSS 的默认是 1:1 1024×1024 */
+    internal fun saveSizeMem(model: String, ratio: String, w: Int, h: Int) {
+        prefs.edit().putString("size_m_$model", org.json.JSONObject().put("ratio", ratio).put("w", w).put("h", h).toString()).apply()
+    }
+    internal fun readSizeMem(model: String): org.json.JSONObject? {
+        val raw = prefs.getString("size_m_$model", null) ?: return null
+        return runCatching { org.json.JSONObject(raw) }.getOrNull()
+    }
+    /** 第 11 项：恢复当前模型的默认配置（步数 + 比例/尺寸；采样器/调度器/CFG 由 Advanced.resetSampling 处理） */
+    internal fun resetModelDefaults() {
+        val m = loraModel
+        prefs.edit().remove(stepsKey(m)).putInt("steps", usualSteps(m)).apply()
+        prefs.edit().remove("size_m_$m").apply()
+        if (m == "moss") prefs.edit().putString("ratio_name", "1:1").putInt("size_w", 1024).putInt("size_h", 1024).apply()
+        else prefs.edit().putString("ratio_name", "2:3").putInt("size_w", 0).putInt("size_h", 0).apply()
+        Logs.add("defaults restored: $m steps ${usualSteps(m)}")
+    }
     internal var lastBitmap: Bitmap? = null
     internal var lastFile: File? = null                 // the picture on screen, as a PNG in the app's cache: what Share sends
     internal val pending = ArrayList<File>()            // finished pictures not in the gallery yet: Save puts them there
     internal val shots = ArrayList<Pair<File, String?>>() // this session's pictures (and their PNG text), paged under the picture
     internal var shotAt = -1                            // which of them is on screen
+    /** 历史文件 → 本会话主页缓存图（同一张图的两份：历史持久保存、主页仅本次会话）；历史删除时据此同步移除主页那份 */
+    internal val historyShot = java.util.HashMap<File, File>()
+    internal fun linkShot(shotCache: File, historyFile: File) { synchronized(historyShot) { historyShot[historyFile] = shotCache } }
+    /** 历史里删了这张：主页会话列表同步移除；它若正显示在主页，就换成剩下的最后一张或清空 */
+    internal fun removeShotForHistory(historyFile: File) {
+        val cache = synchronized(historyShot) { historyShot.remove(historyFile) } ?: return
+        synchronized(pending) { pending.remove(cache) }
+        runCatching { cache.delete() }   // 主页那份缓存文件也删掉
+        val i = shots.indexOfFirst { it.first == cache }
+        if (i < 0) return
+        shots.removeAt(i)
+        if (shots.isEmpty()) {
+            shotAt = -1; img.setImageBitmap(null); lastBitmap = null; lastFile = null; lastMeta = null
+        } else {
+            val wasShown = shotAt == i
+            shotAt = when { shotAt > i -> shotAt - 1; else -> shotAt.coerceIn(0, shots.lastIndex) }
+            if (wasShown) showShot((i - 1).coerceAtLeast(0), force = true) else buttons()
+        }
+    }
     internal lateinit var pager: LinearLayout; internal lateinit var pagerTv: TextView; internal lateinit var saveAllBtn: Button
     internal lateinit var saveBtn: Button
     internal lateinit var tempTv: TextView
@@ -85,6 +139,140 @@ class MainActivity : Activity() {
     internal fun updateTrBtn() { trBtnRef?.text = if (trOrigText != null) tr(R.string.tr_restore) else tr(R.string.translate) }
     /** 把文本写进提示词框（翻译结果用） */
     internal fun trSetText(s: String) { promptEtRef?.let { it.setText(s); it.setSelection(s.length) } }
+    /** 提示词滚动条：开 → 最多 18 行后框内滚动（外层 ScrollView 让出手势）；关 → 现有行为（随文本一直拉高） */
+    internal fun applyPromptScroll(et: android.widget.EditText, on: Boolean) {
+        et.maxLines = if (on) 18 else Int.MAX_VALUE
+        et.isVerticalScrollBarEnabled = on
+        // 焦点滚动交给外面自己算（见 RootScrollView）：系统默认会把整个 18 行的框塞进屏幕
+        rootScroll?.manualFocusChild = if (on) et else null
+        // 注意：不要设 isScrollbarFadingEnabled=false——Android 17 上该 View 没有 ScrollBarDrawable 时，重绘会 NPE 闪退
+        //
+        // 这一段的手势全部自己管（外层 ScrollView 一抢手势，框就永远滚不动）：
+        //  1) 按下时框里能滚就 requestDisallowInterceptTouchEvent(true)，把外层挡在外面；
+        //  2) 竖向滑动由框自己滚（吃掉 MOVE，免得 EditText 把拖动当成移光标/选字），灵敏度跟外面滚动区一样 1:1；
+        //  3) 滚到头就停（不再橡皮筋，也就不会弹回来时抖一下）；
+        //  4) 新手势开始前先停掉上一段惯性动画——不然两段动画会互相拉，滚起来一顿一顿的；
+        //  5) 滑动/快划都不弹输入法：按下先挡住焦点，确认是点击才聚焦＋弹键盘；
+        //  6) 选字要按满 700ms 且手指没动；点击时若有选区就收掉（退出多选）。
+        et.setOnTouchListener(if (!on) null else { v, e ->
+            val vv = v as android.widget.EditText
+            val inner = vv.parent
+            val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+            val fastPx = 1200f          // px/s：超过这个速度就算"划"，不是"点"
+            fun disallow(b: Boolean) {
+                inner?.requestDisallowInterceptTouchEvent(b)
+                (inner?.parent as? android.view.ViewGroup)?.requestDisallowInterceptTouchEvent(b)
+            }
+            fun maxScroll(): Int {
+                val text = vv.layout?.height ?: (vv.lineCount * vv.lineHeight)
+                val content = vv.height - vv.paddingTop - vv.paddingBottom
+                return maxOf(0, text - content)
+            }
+            var consume = false
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    // 上一段的惯性/回弹动画先停掉，不然会和这次手势抢着改 scrollY（滚起来会一顿一顿）
+                    scrollAnim?.let { vv.removeCallbacks(it) }
+                    scrollAnim = null
+                    lastY = e.y; lastX = e.x; downY = e.y; downX = e.x
+                    vel = 0f; lastT = System.currentTimeMillis(); dragging = false; held = false
+                    scrollAcc = 0f; focusBlocked = false
+                    if (vv.canScrollVertically(1) || vv.canScrollVertically(-1)) {
+                        disallow(true)
+                        // 先不让它拿到焦点：否则一碰就弹键盘，滑动时最烦（确认是点击再聚焦）
+                        if (!vv.isFocused) { focusBlocked = true; vv.isFocusableInTouchMode = false }
+                    }
+                    // 系统的长按（400ms）太灵：滚动中也会误触发选字 → 取消它，改用我们自己的
+                    vv.post { vv.cancelLongPress() }
+                    pressHold?.let { vv.removeCallbacks(it) }
+                    val hold = Runnable {
+                        // 手指几乎没动过，才算长按（选字）；动过就是滑动，不选字
+                        if (kotlin.math.abs(lastX - downX) + kotlin.math.abs(lastY - downY) <= px(2)) {
+                            held = true
+                            if (focusBlocked) { vv.isFocusableInTouchMode = true; vv.requestFocus(); focusBlocked = false }
+                            vv.performLongClick()      // 选中词＋选字把手（跟系统长按一样，只是慢一点）
+                        }
+                    }
+                    pressHold = hold
+                    vv.postDelayed(hold, 700L)
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val y = e.y; val raw = lastY - y; val dx = lastX - e.x; lastY = y; lastX = e.x
+                    val now = System.currentTimeMillis(); val dt = (now - lastT).coerceAtLeast(8L); lastT = now
+                    val dy = raw                                        // 灵敏度：跟外面的滚动区一样 1:1
+                    vel = (0.7f * vel + 0.3f * (dy * 1000f / dt)).coerceIn(-8000f, 8000f)   // px/s 平滑（限幅，免得轻轻一甩就飞出去）
+                    val movedNow = kotlin.math.abs(lastX - downX) + kotlin.math.abs(lastY - downY)
+                    if (movedNow > px(2)) {
+                        // 动了就不是长按：系统的长按也取消掉（我们吃了 MOVE，系统自己收不到 MOVE）
+                        pressHold?.let { vv.removeCallbacks(it) }
+                        vv.cancelLongPress()
+                    }
+                    val fast = kotlin.math.abs(vel) > fastPx
+                    if (!held && !dragging && (kotlin.math.abs(raw) > slop || fast) && kotlin.math.abs(raw) > kotlin.math.abs(dx)) {
+                        dragging = true; pressHold?.let { vv.removeCallbacks(it) }; disallow(true)
+                    }
+                    if (dragging) {
+                        val max = maxScroll()
+                        scrollAcc += dy
+                        val step = scrollAcc.toInt(); scrollAcc -= step     // 小数累积：不会一卡一顿
+                        val yy = (vv.scrollY + step).coerceIn(0, max)       // 到头就停，不越界（越界会被系统拉回来，看着像抖）
+                        if (yy != vv.scrollY) vv.scrollY = yy
+                        consume = true
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    pressHold?.let { vv.removeCallbacks(it) }
+                    val blocked = focusBlocked
+                    if (focusBlocked) { vv.isFocusableInTouchMode = true; focusBlocked = false }
+                    val moved = kotlin.math.abs(e.y - downY) + kotlin.math.abs(e.x - downX)
+                    val quick = kotlin.math.abs(vel) > fastPx     // 又短又快的划动：不是点击，绝不弹键盘
+                    if (!held && !dragging && !quick && e.actionMasked == android.view.MotionEvent.ACTION_UP && moved < px(4)) {
+                        // 是点击（不是滑动）：收掉选区（退出多选）、聚焦、弹键盘、光标放到点到的地方
+                        if (vv.hasSelection()) vv.setSelection(vv.getSelectionEnd())
+                        vv.requestFocus()
+                        val lay = vv.layout
+                        var lineIdx = -1
+                        if (lay != null && lay.height > 0) {
+                            val off = vv.getOffsetForPosition(e.x, e.y)
+                            if (off >= 0) {
+                                vv.setSelection(off.coerceIn(0, vv.text?.length ?: 0))
+                                lineIdx = lay.getLineForOffset(off)
+                                // 点到的那一行停在框里偏上的位置，别贴在底边（底边会被底栏/键盘盖住）
+                                val viewH = vv.height - vv.paddingTop - vv.paddingBottom
+                                val target = lay.getLineTop(lineIdx) - (viewH * 0.35f).toInt()
+                                vv.scrollTo(0, target.coerceIn(0, maxOf(0, lay.height - viewH)))
+                            }
+                        }
+                        focusLine = lineIdx
+                        vv.post { try { imm?.showSoftInput(vv, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) } catch (_: Throwable) {} }
+                        // 键盘弹起后外面要滚一点，让这一行留在可见区（慢慢滚，不钉住上面的模型行）
+                        vv.postDelayed({ ensureFocusLineVisible() }, 260)
+                    } else if (dragging && e.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                        val max = maxScroll()
+                        if (kotlin.math.abs(vel) > 200f) {
+                            // 惯性：速度衰减，滚出内容范围或速度耗尽即停（方向跟手指一致）
+                            // 松手后继续滚的幅度放大（×2.2）：一次滑动能多带一大段，少滑几次、少误触
+                            val sc = android.widget.OverScroller(vv.context)
+                            sc.fling(0, vv.scrollY, 0, (vel * 2.2f).toInt(), 0, 0, 0, max)
+                            val ticks = object : Runnable {
+                                override fun run() {
+                                    if (sc.computeScrollOffset()) { vv.scrollY = sc.currY.coerceIn(0, max); vv.postOnAnimation(this) }
+                                    else scrollAnim = null
+                                }
+                            }
+                            scrollAnim = ticks
+                            vv.postOnAnimation(ticks)
+                        }
+                    }
+                    dragging = false; held = false
+                    disallow(false)
+                }
+            }
+            consume
+        })
+        et.requestLayout()
+    }
     internal var imgStartBtn: Button? = null            // Krea 2 / Anima: img2img's start picture
     internal var denoiseBtn: View? = null               // and how much of it is redrawn
     /** the start picture(s) as small thumbnails under their button: what was picked is seen */
@@ -168,6 +356,16 @@ class MainActivity : Activity() {
     internal var loraModel = "krea"                     // the model the main screen shows, which is whose LoRAs are listed
     /** rebuilds the extended settings in place (set by the drawer): a model change must not leave the last model's sampler shown */
     internal var extRefill: (() -> Unit)? = null
+    /** 模型导入时主界面之外的进度弹窗（downloadModel 的下载进度也要更新它） */
+    @Volatile internal var jobProgress: BusyDialog? = null
+    // 提示词框内滚动的手势状态
+    private var lastY = 0f; private var lastX = 0f; private var vel = 0f; private var lastT = 0L; private var dragging = false
+    private var held = false; private var pressHold: Runnable? = null
+    private var downX = 0f; private var downY = 0f; private var scrollAcc = 0f; private var focusBlocked = false
+    /** 提示词框的惯性动画（新手势开始前要停掉它，不然两段动画互相拉） */
+    private var scrollAnim: Runnable? = null
+    /** 刚点到的那一行（聚焦后外面要把它留在可见区） */
+    private var focusLine = -1
     internal lateinit var memTv: TextView               // free memory, shown for the model whose speed depends on it
     internal var lastMeta: String? = null
     /** a seed for the seed box when the screen is next built (a picture's settings read back: MainSettings.applyPictureMeta) */
@@ -201,15 +399,20 @@ class MainActivity : Activity() {
         Look.load(this); if (Look.light) setTheme(R.style.Kroma_Light)
         super.onCreate(savedInstanceState)
         instance = this                      // mod: the local API needs the screen's fields (prefs, models, generate)
+        History.onDelete = { hf -> if (instance === this) runOnUiThread { removeShotForHistory(hf) } }
         ApiService.ensure(this)              // mod: keep 127.0.0.1:<api_port> answering in the background
         if (prefs.getBoolean("api_overlay", false)) ApiOverlay.show(this)   // mod: 1x1 window kept from the last run
 
         // through decorView, which makes the window's decor first: window.insetsController before it exists threw (a NullPointerException
         // in PhoneWindow) and the app closed on every start once the light look was on
-        if (Look.light && Build.VERSION.SDK_INT >= 30) window.decorView.windowInsetsController?.setSystemBarsAppearance(
-            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
-        else if (Look.light) @Suppress("DEPRECATION") { window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR }
+        // 亮/暗都显式声明系统栏外观：只设亮色分支时，浅色切回深色会遗留亮色图标/白底
+        if (Build.VERSION.SDK_INT >= 30) {
+            val light = if (Look.light) android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else 0
+            window.decorView.windowInsetsController?.setSystemBarsAppearance(light, android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+        } else @Suppress("DEPRECATION") {
+            val light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            window.decorView.systemUiVisibility = if (Look.light) light else 0
+        }
         Logs.init(this); Lang.load(this); models = Models(this)
         LoraBrowse.apiKey = prefs.getString("civitai_key", null)
         // debug builds only: a files/no_filter marker turns the prompt and picture checks off
@@ -244,6 +447,8 @@ class MainActivity : Activity() {
     // the dark or the light set (Look), read each time a view is made: a switch recreates the activity
     internal val BG get() = Look.bg; internal val CARD get() = Look.card; internal val FIELD get() = Look.field
     internal val INK get() = Look.ink; internal val MUTED get() = Look.muted; internal val ACCENT get() = Look.accent   // the icon's orange
+    /** 淡淡的边框色（模型列表项 / 删除列表用） */
+    internal val HAIR get() = if (Look.light) 0x22000000 else 0x33FFFFFF
     internal fun round(color: Int, r: Int = 14) = android.graphics.drawable.GradientDrawable().apply { setColor(color); cornerRadius = px(r).toFloat() }
     internal fun stack(pad: Int, gap: Int, views: Array<out View>) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(px(pad), px(pad), px(pad), px(pad))
@@ -259,7 +464,7 @@ class MainActivity : Activity() {
     internal fun card(vararg views: View) = stack(16, 10, views).apply { background = round(CARD, 18) }
     /** One scroll view for the app's life: a new screen replaces what is in it (making a new one each time blanked the window for a
      *  frame -- a flicker on every switch -- and threw the scroll position away). The same screen rebuilt keeps its place. */
-    internal var rootScroll: ScrollView? = null
+    internal var rootScroll: RootScrollView? = null
     internal var rootFrame: FrameLayout? = null
     internal var bottomBar: LinearLayout? = null
     internal var shownKind = ""
@@ -267,7 +472,7 @@ class MainActivity : Activity() {
     internal var nextKind = ""
     internal fun show(content: View) {
         val kind = nextKind; nextKind = ""
-        val sv = rootScroll ?: ScrollView(this).apply { fitsSystemWindows = true }.also { rootScroll = it }
+        val sv = rootScroll ?: RootScrollView(this).apply { fitsSystemWindows = true }.also { rootScroll = it }
         if (rootFrame == null) {
             val frame = FrameLayout(this)
             frame.addView(sv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -278,21 +483,85 @@ class MainActivity : Activity() {
             frame.addView(bb, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             rootFrame = frame; bottomBar = bb
             setContentView(frame)
+            // 底栏避开手势条；键盘若把窗口顶矮了就不用再让，键盘没顶（会盖住窗口）就让出键盘高度
+            var wasIme = false
+            frame.setOnApplyWindowInsetsListener { v, insets ->
+                val sys = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+                val imeVis = insets.isVisible(android.view.WindowInsets.Type.ime())
+                val pad = px(10) + sys.bottom
+                if (bb.paddingBottom != pad) bb.setPadding(px(10), px(8), px(10), pad)
+                val screenH = resources.displayMetrics.heightPixels
+                val resized = v.height + sys.bottom < screenH - px(4)      // 窗口被键盘顶矮了
+                imeExtra = if (imeVis && !resized) ime.bottom else 0
+                bb.post { scrollBottomMargin() }
+                if (imeVis && !wasIme) v.postDelayed({ ensureFocusLineVisible() }, 150)   // 键盘刚起来：把点到的那一行留在可见区
+                wasIme = imeVis
+                insets
+            }
         }
         sv.setBackgroundColor(BG); bottomBar?.setBackgroundColor(BG); rootFrame?.setBackgroundColor(BG)
         val y = if (kind.isNotEmpty() && kind == shownKind) sv.scrollY else 0; shownKind = kind
         sv.removeAllViews(); bottomBar?.removeAllViews()   // 先把生成按钮从底栏摘出来，再放进内容/底栏
-        if (kind == "main" && !nodeScreen) content.setPadding(content.paddingLeft, content.paddingTop, content.paddingRight, px(86))
+        if (kind == "main" && !nodeScreen) content.setPadding(content.paddingLeft, content.paddingTop, content.paddingRight, px(12))
         sv.addView(content)
         if (y > 0) sv.post { sv.scrollTo(0, y) }
         buildBottomBar(kind)
+    }
+
+    /** 外面滚动区慢慢滚到目标（系统自带的 smoothScroll 太快，看着像卡了一下） */
+    private fun slowScrollOuter(sv: ScrollView, delta: Int) {
+        val to = sv.scrollY + delta
+        if (to == sv.scrollY) return
+        val sc = android.widget.OverScroller(this)
+        sc.startScroll(0, sv.scrollY, 0, to - sv.scrollY, 450)
+        val r = object : Runnable {
+            override fun run() { if (sc.computeScrollOffset()) { sv.scrollTo(0, sc.currY); sv.postOnAnimation(this) } }
+        }
+        sv.postOnAnimation(r)
+    }
+
+    /**
+     * 把刚点到的那一行留在可见区（底栏/键盘上面）：
+     * 只动一点点，不把整个 18 行的框塞进屏幕（那会把上面的模型行钉住，挤掉提示词区）。
+     */
+    private fun ensureFocusLineVisible() {
+        val sv = rootScroll ?: return
+        val vv = promptEtRef ?: return
+        val line = focusLine
+        if (line < 0) return
+        val lay = vv.layout ?: return
+        if (!vv.isAttachedToWindow || !sv.isAttachedToWindow) return
+        val a = IntArray(2); vv.getLocationInWindow(a)
+        val b = IntArray(2); sv.getLocationInWindow(b)
+        val lineTop = a[1] + vv.getTotalPaddingTop() + lay.getLineTop(line) - vv.scrollY
+        val lineBot = a[1] + vv.getTotalPaddingTop() + lay.getLineBottom(line) - vv.scrollY
+        val top = b[1] + px(10)
+        val bot = b[1] + sv.height - px(10)
+        val delta = when {
+            lineTop < top -> lineTop - top
+            lineBot > bot -> lineBot - bot
+            else -> 0
+        }
+        if (delta != 0) slowScrollOuter(sv, delta)
+    }
+
+    /** 底栏是浮在滚动区上面的 → 滚动区让出它的高度，不然最后几行会被底栏（生成按钮）挡住；
+     *  键盘若没有把窗口顶上去（有些机型/设置），还要再让出键盘的高度 */
+    private var imeExtra = 0
+    private fun scrollBottomMargin() {
+        val sv = rootScroll ?: return
+        val bb = bottomBar
+        val h = (if (bb != null && bb.visibility == View.VISIBLE) bb.height else 0) + imeExtra
+        val lp = sv.layoutParams ?: return
+        if (lp is ViewGroup.MarginLayoutParams && lp.bottomMargin != h) { lp.bottomMargin = h; sv.layoutParams = lp }
     }
 
     /** 底部固定栏（主界面）：提示词 / 图片 两个跳转 + 生成按钮；其他页面隐藏 */
     private fun buildBottomBar(kind: String) {
         val bb = bottomBar ?: return
         bb.removeAllViews()
-        if (kind != "main" || nodeScreen) { bb.visibility = View.GONE; return }
+        if (kind != "main" || nodeScreen) { bb.visibility = View.GONE; scrollBottomMargin(); return }
         bb.visibility = View.VISIBLE
         fun jump(v: View) {
             val sv = rootScroll ?: return
@@ -309,6 +578,8 @@ class MainActivity : Activity() {
             v.setTextSize(10f); v.setAllCaps(false); v.minHeight = 0; v.minimumHeight = 0
             bb.addView(v, LinearLayout.LayoutParams(0, px(44), w).apply { if (v !== jumpPrompt) marginStart = px(4) })
         }
+        // 底栏多高，滚动区就上移多少（键盘弹出时也一样：键盘上面是底栏，底栏上面才是内容）
+        bb.post { scrollBottomMargin() }
     }
     internal fun text(s: String, size: Float = 15f, bold: Boolean = false) = TextView(this).apply {
         text = s; textSize = size; setTextColor(INK); if (bold) setTypeface(typeface, Typeface.BOLD); setLineSpacing(0f, 1.2f)
@@ -335,7 +606,7 @@ class MainActivity : Activity() {
         views.forEachIndexed { i, v -> addView(v, LinearLayout.LayoutParams(if (i == 0) 0 else ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, if (i == 0) 1f else 0f).apply { if (i > 0) marginStart = px(10) }) }
     }
     /** One choice out of a few, as a row of equal chips (the platform dropdown does not follow the app's colours). Returns the row and a reader of the chosen index. */
-    internal fun chips(labels: List<String>, start: Int, quiet: Boolean = false, perRow: Int = labels.size, textSp: Float = 14f, onPick: (Int) -> Unit = {}): Pair<LinearLayout, () -> Int> {
+    internal fun chips(labels: List<String>, start: Int, quiet: Boolean = false, perRow: Int = labels.size, textSp: Float = 14f, onSet: ((Int) -> Unit) -> Unit = {}, onPick: (Int) -> Unit = {}): Pair<LinearLayout, () -> Int> {
         var sel = start.coerceIn(0, maxOf(0, labels.size - 1))
         val views = ArrayList<TextView>()
         fun paint() = views.forEachIndexed { i, v ->
@@ -344,6 +615,7 @@ class MainActivity : Activity() {
             v.setTextColor(if (i != sel) INK else if (quiet) ACCENT else Look.onAccent)
             v.setTypeface(null, if (i == sel) Typeface.BOLD else Typeface.NORMAL)
         }
+        onSet { i -> sel = i.coerceIn(0, maxOf(0, labels.size - 1)); paint() }   // 外部切换（如换模型恢复该模型的比例）时更新高亮
         // more labels than fit side by side go on further rows of the same width
         val per = perRow.coerceAtLeast(1); val rows = ArrayList<LinearLayout>()
         val box = LinearLayout(this).apply { orientation = if (labels.size > per) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL }
@@ -380,6 +652,7 @@ class MainActivity : Activity() {
         val promptEt = EditText(this).apply { hint = tr(R.string.describe_the_picture_in_english); minLines = 4; gravity = Gravity.TOP
             setText(prefs.getString("prompt", "")); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE }
         promptEtRef = promptEt
+        applyPromptScroll(promptEt, prefs.getBoolean("prompt_scroll", false))
         // YuE2: the prompt box takes the style tags and this one the lyrics (with [Verse] / [Chorus] markers), shown only for it
         val lyricsEt = EditText(this).apply {
             hint = tr(R.string.lyrics_in_parts_marked_verse_chorus)
@@ -435,7 +708,10 @@ class MainActivity : Activity() {
         stepsSb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(b: SeekBar?, v: Int, u: Boolean) = stepLabel()
             override fun onStartTrackingTouch(b: SeekBar?) {}
-            override fun onStopTrackingTouch(b: SeekBar?) { warmHook?.invoke() } }); stepLabel()
+            override fun onStopTrackingTouch(b: SeekBar?) {
+                prefs.edit().putInt("steps", steps()).putInt(stepsKey(loraModel), steps()).apply()   // 第 9 项：每模型步数记忆
+                warmHook?.invoke()
+            } }); stepLabel()
         val seedEt = EditText(this).apply { hint = tr(R.string.seed); inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine() }
         // seed: the box as always (a number is used, empty = a new random seed every picture). "Fixed" puts the last picture's
         // seed in the box and lights up while the box holds one; pressed again it empties the box (random again).
@@ -511,7 +787,10 @@ class MainActivity : Activity() {
                 if (!locked) sizeMoved2(isW, v, b)
                 else steps64.getOrNull(v)?.let { if (it.first != sizeW || it.second != sizeH) { sizeW = it.first; sizeH = it.second; sizeLabel() } } }
             override fun onStartTrackingTouch(b: SeekBar?) {}
-            override fun onStopTrackingTouch(b: SeekBar?) { prefs.edit().putInt("size_w", sizeW).putInt("size_h", sizeH).apply() } })
+            override fun onStopTrackingTouch(b: SeekBar?) {
+                prefs.edit().putInt("size_w", sizeW).putInt("size_h", sizeH).apply()
+                saveSizeMem(loraModel, prefs.getString("ratio_name", "2:3") ?: "2:3", sizeW, sizeH)   // 第 9 项：每模型尺寸记忆
+            } })
         // the models on this phone, always shown: with one it simply says which model draws
         val installed = (models.installed(chip!!).filter { it.isModel } + listOfNotNull(Models.Pack("yue", "YuE2", true, emptyList()).takeIf { Yue.present(models.root) && models.installed(chip!!).none { p -> p.id == "yue" } },
             Models.Pack("moss", "MOSS-Image Turbo", true, emptyList()).takeIf { MossGen.present(models.root) && models.installed(chip!!).none { p -> p.id == "moss" } },
@@ -526,13 +805,25 @@ class MainActivity : Activity() {
         // the prompt box holds a song's style for YuE2 and the picture's prompt for the image models: each kept apart, swapped as the model changes
         var textKey = promptKey(modelId)
         promptEt.setText(prefs.getString(textKey, ""))
-        // the first run, before any step count was chosen: the opened model's own usual one (the slider above was made before the model was known)
+        // the opened model's own step count: its remembered value, else its usual one (the slider above was made before the model was known)
         stepsSb.max = stepCap(modelId)
-        if (!prefs.contains("steps")) stepsSb.progress = ((when (modelId) { "klein", "klein9" -> 4; "anima" -> Advanced.TURBO.steps; "sdxl" -> 25; else -> 8 }) - MIN_STEPS).coerceIn(0, stepsSb.max)
+        val savedStep = prefs.getInt(stepsKey(modelId), 0)
+        if (savedStep > 0) stepsSb.progress = (savedStep - MIN_STEPS).coerceIn(0, stepsSb.max)
+        else if (!prefs.contains("steps")) stepsSb.progress = (usualSteps(modelId) - MIN_STEPS).coerceIn(0, stepsSb.max)
         // a second later (the steps of a newly chosen model are set by then), not while a picture is being made
         val warmRun = Runnable { if (modelId == "anima" && !running) AnimaGen.warmMods(models.root, steps(), Advanced.tuning("anima")) { Logs.add(it) } }
         warmHook = { stepsSb.removeCallbacks(warmRun); stepsSb.postDelayed(warmRun, 1000) }
+        // 第 9/11 项：比例/尺寸按模型记忆；MOSS 没有记忆时用它的默认 1:1 1024×1024
         var ratioIdx = RATIOS.indexOfFirst { it.first == prefs.getString("ratio_name", "2:3") }.coerceAtLeast(0)
+        val mem0 = readSizeMem(modelId)
+        if (mem0 != null) {
+            val rn = mem0.optString("ratio", "")
+            ratioIdx = RATIOS.indexOfFirst { it.first == rn }.let { if (it < 0) RATIOS.size else it }
+            sizeW = mem0.optInt("w", sizeW); sizeH = mem0.optInt("h", sizeH)
+        } else if (modelId == "moss") {
+            ratioIdx = RATIOS.indexOfFirst { it.first == "1:1" }.coerceAtLeast(0)
+            val p = sizeOf("moss", ratioIdx); sizeW = p.first; sizeH = p.second
+        }
         // the size and the prompt limit both depend on the model as well as the ratio
         var audioMode: ((Boolean) -> Unit)? = null      // YuE2: the image controls hidden (set once they exist, below)
         fun refresh() {
@@ -570,10 +861,13 @@ class MainActivity : Activity() {
             if (changed && modelId == "moss") MossText.warm(File(models.root, "moss_bundle/tok"))
             if (changed) warmHook?.invoke()
         }
-        val (ratioRow, ratioAt) = chips(RATIOS.map { it.first } + tr(R.string.size_custom), ratioIdx, textSp = 10f) { it ->
+        var setRatioChip: ((Int) -> Unit)? = null
+        val (ratioRow, ratioAt) = chips(RATIOS.map { it.first } + tr(R.string.size_custom), ratioIdx, textSp = 10f, onSet = { setRatioChip = it }) { it ->
             ratioIdx = it
             if (sizeScalable(modelId) && it < RATIOS.size) { val p = sizeOf(modelId, it); sizeW = p.first; sizeH = p.second; prefs.edit().putInt("size_w", sizeW).putInt("size_h", sizeH).apply(); keepRatio(p.first, p.second) }
             else if (!sizeScalable(modelId)) { }
+            val rn = if (it in RATIOS.indices) RATIOS[it].first else "custom"
+            prefs.edit().putString("ratio_name", rn).apply(); saveSizeMem(modelId, rn, sizeW, sizeH)
             refresh() }
         ratioNow = { ratioIdx }
         sizeMoved = { sizeLabel() }   // 拖动中只需更新标签；比例切换走 refresh()
@@ -596,6 +890,9 @@ class MainActivity : Activity() {
             if (running) return@setOnClickListener
             val oldKind = Advanced.kindOf(modelId)
             val keepSteps = steps()
+            val oldStepsKey = stepsKey(modelId)
+            // 第 9 项：先记住旧模型的比例/尺寸，切走后由新模型恢复自己的记忆
+            saveSizeMem(modelId, if (ratioIdx in RATIOS.indices) RATIOS[ratioIdx].first else "custom", sizeW, sizeH)
             modelPicker(installed) { i, custom ->
                 val newId = installed[i].id
                 val sameKind = Advanced.kindOf(newId) == oldKind
@@ -606,18 +903,34 @@ class MainActivity : Activity() {
                 prefs.edit().putString("model", modelId).apply()       // kept, so a redraw (the Wan buttons, settings) stays on it
                 // the sampling settings are kept per model and per fine-tune: the defaults and the open panel follow the one just picked
                 Advanced.kind = Advanced.kindOf(modelId)
-                // the model's own usual step count
-                val usual = when {
-                    modelId == "anima" || modelId == "krea" && Advanced.custom("krea").isNotEmpty() -> Advanced.defaults().steps
-                    modelId == "klein" || modelId == "klein9" -> Advanced.defaults().steps
-                    modelId == "sdxl" -> 25
-                    else -> 8
-                }
+                val usual = usualSteps(modelId)
                 stepsSb.max = stepCap(modelId)
-                // 同类型模型之间切换（MOSS↔MOSS、Anima↔Anima…）保留当前步数，不重置成默认值
-                stepsSb.progress = ((if (sameKind) keepSteps - MIN_STEPS else usual - MIN_STEPS)).coerceIn(0, stepsSb.max)
-                prefs.edit().putInt("steps", stepsSb.progress + MIN_STEPS).apply()
+                // 第 9 项：每模型步数留存——切走前记住旧值，切回时恢复；没记忆才用常规默认（同家族沿用当前值）
+                prefs.edit().putInt(oldStepsKey, keepSteps).apply()
+                val newKey = stepsKey(modelId)
+                val savedSteps = prefs.getInt(newKey, 0)
+                val useSteps = if (savedSteps > 0) savedSteps else if (sameKind) keepSteps else usual
+                stepsSb.progress = (useSteps - MIN_STEPS).coerceIn(0, stepsSb.max)
+                prefs.edit().putInt("steps", stepsSb.progress + MIN_STEPS).putInt(newKey, stepsSb.progress + MIN_STEPS).apply()
                 stepsUi = stepsSb.progress + MIN_STEPS
+                // 第 9/11 项：恢复新模型的比例/尺寸记忆；MOSS 没记忆时默认 1:1 1024×1024
+                val mem = readSizeMem(modelId)
+                if (mem != null) {
+                    val rn = mem.optString("ratio", "2:3")
+                    ratioIdx = RATIOS.indexOfFirst { it.first == rn }.let { if (it < 0) RATIOS.size else it }
+                    sizeW = mem.optInt("w", sizeW); sizeH = mem.optInt("h", sizeH)
+                } else if (modelId == "moss") {
+                    ratioIdx = RATIOS.indexOfFirst { it.first == "1:1" }.coerceAtLeast(0)
+                    val p = sizeOf("moss", ratioIdx); sizeW = p.first; sizeH = p.second
+                } else {
+                    ratioIdx = RATIOS.indexOfFirst { it.first == prefs.getString("ratio_name", "2:3") }.coerceAtLeast(0)
+                    sizeW = prefs.getInt("size_w", 0); sizeH = prefs.getInt("size_h", 0)
+                }
+                prefs.edit().putString("ratio_name", if (ratioIdx in RATIOS.indices) RATIOS[ratioIdx].first else "custom")
+                    .putInt("size_w", sizeW).putInt("size_h", sizeH).apply()
+                if (ratioIdx in RATIOS.indices) sizeOf(modelId, ratioIdx).let { keepRatio(it.first, it.second) }
+                setRatioChip?.invoke(ratioIdx)
+                mossStepLoraOnSwitch(modelId)   // 切到 MOSS 且挂着 step 加速 LoRA：采样器/调度器切 euler/normal
                 modelLabel(); refresh(); extRefill?.invoke()
             }
         }
@@ -679,6 +992,7 @@ class MainActivity : Activity() {
             if (model.id !in setOf("krea", "anima", "moss", "klein", "klein9", "zimage", "sdxl", "yue")) { status(tr(R.string.is_not_runnable_in_this, model.name)); return@primary }
             val ratioName = if (ratioAt() in RATIOS.indices) RATIOS[ratioAt()].first else "custom"
             prefs.edit().putString(promptKey(model.id), style).putString("lyrics", lyrics).putInt("steps", steps()).putString("ratio_name", ratioName).putString("model", model.id).apply()
+            prefs.edit().putInt(stepsKey(model.id), steps()).apply(); saveSizeMem(model.id, ratioName, sizeW, sizeH)
             val (w, h) = curSize(model.id, ratioAt())
             if (model.id == "anima" && !AnimaGen.accepts(File(models.root, "anima_bundle"), w, h)) { status(tr(R.string.ratio_not_available, model.name)); return@primary }
             val seed0 = seedEt.text.toString().toLongOrNull()
@@ -909,7 +1223,13 @@ class MainActivity : Activity() {
         val shown = runCatching { contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull() ?: "lora"
         val name = shown.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} ._-]"), "_").trim().take(40).ifEmpty { "lora" }
         status(tr(R.string.converting_the_lora))
-        thread { importLora(name) { tmp -> contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } } } }
+        // 第 5 项：进度弹窗（LoRA 框保持打开），导入结束才关闭
+        val bd = BusyDialog(this, tr(R.string.lora_importing)).apply { show(); text(tr(R.string.converting_the_lora)) }
+        thread {
+            val msg = importLora(name, fetch = { tmp -> contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } } }, progress = { s -> bd.text(s) })
+            bd.dismiss()
+            runOnUiThread { android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show() }
+        }
     }
 
     /** The last picture the filter blurred (never one it discarded), held in memory only: picture, file name, metadata. */

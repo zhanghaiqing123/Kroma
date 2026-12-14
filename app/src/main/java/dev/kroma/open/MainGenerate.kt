@@ -602,7 +602,7 @@ internal fun MainActivity.deliver(bmp: Bitmap, prompt: String, name: String, met
     }
     var f = keep(bmp, name, meta)
     val always = prefs.getBoolean("upscale_always", false) && model != "yue"
-    if (!always) History.save(this, bmp, meta, f)   // 复用 keep 的 PNG，不再压第二次
+    if (!always) History.save(this, bmp, meta, f)?.let { linkShot(f, it) }   // 复用 keep 的 PNG，不再压第二次
     // 常驻放大：同步做一次 2x，把结果当作本次的成品（历史、界面、端口都只看到放大图）
     if (always) {
         status(tr(R.string.upscaling_2x))
@@ -617,12 +617,12 @@ internal fun MainActivity.deliver(bmp: Bitmap, prompt: String, name: String, met
                     .put("upscaled_from_w", bmp.width).put("upscaled_from_h", bmp.height).toString()
             }.getOrDefault(meta)
             val upF = keep(upBmp, "kroma_x2_${System.currentTimeMillis() / 1000}", upMeta)
-            History.save(this, upBmp, upMeta, upF)
+            History.save(this, upBmp, upMeta, upF)?.let { linkShot(upF, it) }
             ApiServer.noteFile(upF)   // 端口只返回放大图
             runOnUiThread { img.setImageBitmap(upBmp); lastBitmap = upBmp; lastFile = upF; lastMeta = upMeta; addShot(upF, upMeta); if (!running) buttons() }
             return true
         }
-        History.save(this, bmp, meta, f)   // 放大失败：回退存原图（复用已压好的 PNG）
+        History.save(this, bmp, meta, f)?.let { linkShot(f, it) }   // 放大失败：回退存原图（复用已压好的 PNG）
     }
     blurred = null
     runOnUiThread { img.setImageBitmap(bmp); lastBitmap = bmp; lastFile = f; lastMeta = meta; addShot(f, meta); if (!running) buttons() }
@@ -682,8 +682,8 @@ internal fun MainActivity.addShot(f: File, meta: String?) {
 }
 
 /** page to picture i of this session's list */
-internal fun MainActivity.showShot(i: Int) {
-    if (i < 0 || i >= shots.size || i == shotAt) return
+internal fun MainActivity.showShot(i: Int, force: Boolean = false) {
+    if (i < 0 || i >= shots.size || (i == shotAt && !force)) return
     val (f, meta) = shots[i]
     val bmp = android.graphics.BitmapFactory.decodeFile(f.absolutePath) ?: return
     shotAt = i; img.setImageBitmap(bmp); lastBitmap = bmp; lastFile = f; lastMeta = meta; buttons()

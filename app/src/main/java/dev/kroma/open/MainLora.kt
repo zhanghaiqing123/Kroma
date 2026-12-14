@@ -56,12 +56,47 @@ internal fun MainActivity.loraList(model: String): List<Pair<String, Int>> {
         .filter { File(loraRoot(model), it.first).isDirectory }
 }
 
+/** 每个 LoRA 上次用过的强度（卸载后重挂恢复；从未用过默认 100） */
+private fun MainActivity.loraMem(model: String): org.json.JSONObject =
+    runCatching { org.json.JSONObject(prefs.getString("lora_mem_$model", "{}") ?: "{}") }.getOrDefault(org.json.JSONObject())
+internal fun MainActivity.loraRememberedPct(model: String, name: String): Int = loraMem(model).optInt(name, 100)
+internal fun MainActivity.rememberLoraPct(model: String, name: String, pct: Int) {
+    val o = loraMem(model); o.put(name, pct); prefs.edit().putString("lora_mem_$model", o.toString()).apply()
+}
+
 internal fun MainActivity.setLoraList(model: String, v: List<Pair<String, Int>>) {
     val a = org.json.JSONArray(); v.forEach { (n, p) -> a.put(org.json.JSONObject().put("name", n).put("pct", p)) }
     prefs.edit().putString("loras_$model", a.toString()).remove("lora_$model").remove("lora_pct_$model").apply()
 }
 
 internal fun MainActivity.loraOf(model: String) = loraList(model).firstOrNull()?.let { File(loraRoot(model), it.first) }?.takeIf { it.isDirectory }
+
+/** 第 12 项：MOSS 挂载名字带 "step" 的加速 LoRA（4-step / 8-step / 4step …）时，采样器/调度器自动切到 euler/normal。
+ *  只在挂载的那一下做，不干扰之后用户自己改。 */
+internal fun MainActivity.mossStepLoraAuto(model: String, d: File) {
+    if (model != "moss") return
+    val hit = Regex("(?i)step").containsMatchIn(d.name) || Regex("(?i)step").containsMatchIn(loraTitle(d))
+    if (!hit) return
+    setMossEulerNormal()
+    Logs.add("moss step lora mounted: sampler euler / scheduler normal (${d.name})")
+    extRefill?.invoke()
+}
+
+/** 第 12 项扩展：切到 MOSS 模型时也检测——只要挂着带 step 的加速 LoRA，同样把采样器/调度器换成 euler/normal */
+internal fun MainActivity.mossStepLoraOnSwitch(model: String) {
+    if (model != "moss") return
+    val hit = loraList("moss").any { (n, _) ->
+        Regex("(?i)step").containsMatchIn(n) ||
+            runCatching { Regex("(?i)step").containsMatchIn(loraTitle(File(loraRoot("moss"), n))) }.getOrDefault(false) }
+    if (!hit) return
+    setMossEulerNormal()
+    Logs.add("moss switch with step lora: sampler euler / scheduler normal")
+}
+
+private fun MainActivity.setMossEulerNormal() {
+    val was = Advanced.kind; Advanced.kind = "moss"
+    try { Advanced.sampler = "euler"; Advanced.scheduler = "normal" } finally { Advanced.kind = was }
+}
 
 /** a LoRA strength (kept in hundredths) as people write it: 1.0, 0.65, 0.7 */
 internal fun MainActivity.strengthText(pct: Int) = strengthOf(pct)
@@ -86,6 +121,13 @@ internal fun MainActivity.loraInfo(d: File) = runCatching { org.json.JSONObject(
 internal fun MainActivity.loraInfoPut(d: File, k: String, v: String) {
     val o = loraInfo(d); if (v.isEmpty()) o.remove(k) else o.put(k, v)
     runCatching { File(d, "info.json").writeText(o.toString()) }
+}
+
+
+/** 第 5 项扩展：下载完但还没转换的 LoRA（列表里暗淡显示，点它询问是否转换） */
+internal fun MainActivity.loraPending(d: File) = loraInfo(d).optBoolean("pending_convert", false)
+internal fun MainActivity.loraSetPending(d: File, v: Boolean) {
+    val o = loraInfo(d).put("pending_convert", v); runCatching { File(d, "info.json").writeText(o.toString()) }
 }
 
 /** what a LoRA is called in the list: set in its ⓘ sheet, or the folder's name without the trainer's step / epoch counters and
@@ -206,18 +248,31 @@ internal fun MainActivity.loraDialog(promptEt: EditText? = null) {
         fun add(v: View, gap: Boolean = true) = list.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (gap) topMargin = px(6) })
         fun row(d: File): View {
             val at = chosen.indexOfFirst { it.first == d.name }; val on = at >= 0
+            val pending = loraPending(d)   // 下载完还没转换：暗淡显示，点击询问转换
             val name = TextView(this).apply {
-                text = (if (on) "${at + 1}. " else "") + loraTitle(d)
-                textSize = 15f; setPadding(px(14), px(13), px(6), px(13)); setTextColor(if (on) ACCENT else INK); setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END
+                text = (if (pending) "" else if (on) "${at + 1}. " else "") + loraTitle(d) + if (pending) "  ·  " + tr(R.string.pending_convert) else ""
+                textSize = 15f; setPadding(px(14), px(13), px(6), px(13))
+                setTextColor(when { pending -> MUTED; on -> ACCENT; else -> INK })
+                alpha = if (pending) 0.55f else 1f
+                // 名字完整显示：长名字换行，不用省略号
+                maxLines = Int.MAX_VALUE; ellipsize = null
                 setOnClickListener {
+                    if (pending) { askConvertPending(d, promptEt); return@setOnClickListener }
                     val v = loraList(model).toMutableList()
-                    if (on) v.removeAll { it.first == d.name } else v.add(d.name to 100)
-                    setLoraList(model, v); promptTrigger(d, !on, promptEt); loraLabel(); fill()
+                    if (on) {
+                        // 卸载时记住当前强度：重挂时恢复，不再回到 1.0
+                        chosen.firstOrNull { it.first == d.name }?.let { rememberLoraPct(model, d.name, it.second) }
+                        v.removeAll { it.first == d.name }
+                    } else v.add(d.name to loraRememberedPct(model, d.name))
+                    setLoraList(model, v)
+                    if (!on) mossStepLoraAuto(model, d)
+                    promptTrigger(d, !on, promptEt); loraLabel(); fill()
                 }
             }
             return LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = round(FIELD, 12).apply { if (on) setStroke(px(1) + 1, ACCENT) }
+                background = round(FIELD, 12).apply { if (pending) setStroke(px(1), MUTED); else if (on) setStroke(px(1) + 1, ACCENT) }
+                alpha = if (pending) 0.75f else 1f
                 addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 if (on) addView(field(EditText(this@loraDialog).apply {
                     setText(strengthText(chosen[at].second)); setSingleLine(); gravity = Gravity.CENTER
@@ -243,6 +298,7 @@ internal fun MainActivity.loraDialog(promptEt: EditText? = null) {
             setTextColor(if (chosen.isEmpty()) ACCENT else INK)
             background = round(FIELD, 12).apply { if (chosen.isEmpty()) setStroke(px(1) + 1, ACCENT) }
             setOnClickListener { all.filter { d -> chosen.any { it.first == d.name } }.forEach { promptTrigger(it, false, promptEt) }
+                chosen.forEach { rememberLoraPct(model, it.first, it.second) }   // 全部卸载前也记住各自强度
                 setLoraList(model, emptyList()); loraLabel(); fill() }
         }, false)
         val used = chosen.mapNotNull { c -> all.firstOrNull { it.name == c.first } }
@@ -310,12 +366,16 @@ internal fun MainActivity.modelJob(name: String, after: () -> Unit = {}, default
     running = true; stopRequested = false; goBtn.text = tr(R.string.stop_2); bar.isIndeterminate = true; bar.visibility = View.VISIBLE
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     val t0 = System.currentTimeMillis()
+    // 第 6 项：进度弹窗（进度条/块网格/停止），不再只靠主页的状态行
+    val bd = BusyDialog(this, tr(R.string.importing_model) + " · " + name, { stopRequested = true }, withGrid = true)
+    jobProgress = bd; bd.show(); bd.text(tr(R.string.importing_copying_the_file)); bd.indeterminate()
     thread {
         val msg = try {
             val src = source(); if (stopRequested) throw InterruptedException()
-            status(tr(R.string.converting_s).format(name))
+            status(tr(R.string.converting_s).format(name)); bd.text(tr(R.string.converting_s).format(name))
             val kind = Custom.convert(applicationInfo.nativeLibraryDir, models.root, src, name, { stopRequested }, input) { d, n ->
                 runOnUiThread { bar.visibility = View.GONE; grid.visibility = View.VISIBLE; grid.set(d, n) }
+                bd.blocks(d, n); bd.text(tr(R.string.converting_s_block_d_of_d).format(name, d, n))
                 status(tr(R.string.converting_s_block_d_of_d).format(name, d, n)) }
             defaults?.let { Custom.writeDefaults(File(Custom.root(models.root), name), it) }
             Advanced.setCustom(kind, name); Logs.add("model ready: $kind in ${(System.currentTimeMillis() - t0) / 1000}s"); warmAfter(kind)
@@ -325,8 +385,10 @@ internal fun MainActivity.modelJob(name: String, after: () -> Unit = {}, default
           catch (e: Throwable) { if (stopRequested) tr(R.string.stopped_2) else {
               Logs.add("model failed: ${e.message?.take(200)}"); tr(R.string.could_not_get_it_ready_s).format(e.message?.take(160) ?: "") } }
         runCatching { after() }
-        runOnUiThread { running = false; goBtn.text = tr(R.string.generate); bar.isIndeterminate = false; bar.progress = 0; bar.visibility = View.INVISIBLE; grid.visibility = View.GONE
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); route(); status(msg) }
+        runOnUiThread { jobProgress = null; bd.dismiss()
+            running = false; goBtn.text = tr(R.string.generate); bar.isIndeterminate = false; bar.progress = 0; bar.visibility = View.INVISIBLE; grid.visibility = View.GONE
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); route(); status(msg)
+            android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show() }
     }
 }
 
@@ -342,15 +404,59 @@ internal fun MainActivity.downloadModel(h: LoraBrowse.Hit) {
     val remMb = (h.sizeMb - haveMb).coerceAtLeast(0L)
     if (free < remMb + out + 1024) { status(tr(R.string.not_enough_space_d_gb_needed).format((remMb + out) / 1024 + 1, free / 1024)); return }
     Logs.run("model download"); Logs.add("model download from ${if (h.repo != null) "huggingface" else "civitai"}, ${h.sizeMb}MB${if (haveMb > 0) " (resuming from ${haveMb}MB)" else ""}")
-    modelJob(Custom.freeName(models.root, h.file), { tmp.delete() }, h.defaults) {
-        LoraBrowse.download(h, tmp, { stopRequested }, LoraBrowse.MODEL_MAX_MB, resume = true) { got, total ->
-            val all = maxOf(total, h.sizeMb.toLong() shl 20)
-            runOnUiThread { bar.isIndeterminate = false; bar.max = (all shr 20).toInt(); bar.progress = (got shr 20).toInt() }
-            status(tr(R.string.downloading_s_d_d_mb)
-                .format(h.file, got shr 20, all shr 20)) }
-        tmp.absolutePath
+    // 第 5 项同款：下载弹窗可关（关后进通知栏），下载完成只落盘为"待转换"条目，转换由用户点击触发（模型页）
+    var cancelled = false
+    val nm = getSystemService(android.app.NotificationManager::class.java)
+    val ch = "dl"; nm.createNotificationChannel(android.app.NotificationChannel(ch, tr(R.string.progress), android.app.NotificationManager.IMPORTANCE_LOW))
+    val nid = ("dl_" + h.file).hashCode()
+    fun notifyDl(got: Long, total: Long, off: Boolean) {
+        runCatching {
+            if (off) { nm.cancel(nid); return }
+            nm.notify(nid, android.app.Notification.Builder(this, ch).setSmallIcon(android.R.drawable.ic_menu_gallery)
+                .setContentTitle(tr(R.string.importing_model)).setContentText("${h.file} · ${got shr 20}/${maxOf(total, h.sizeMb.toLong()) shr 20}MB")
+                .setOngoing(true).setOnlyAlertOnce(true)
+                .setProgress((maxOf(total, h.sizeMb.toLong() shl 20) shr 20).toInt().coerceAtLeast(1), (got shr 20).toInt(), total <= 0).build())
+        }
+    }
+    var bdRef: BusyDialog? = null
+    bdRef = BusyDialog(this, tr(R.string.importing_model) + " · " + h.file,
+        stop = { cancelled = true; bdRef?.dismiss(); notifyDl(0, 0, true) },
+        close = { notifyDl(0, h.sizeMb.toLong() shl 20, false) }).apply {
+        show(); text(tr(R.string.lora_downloading, 0, h.sizeMb))
+    }
+    val bd = bdRef!!
+    running = true
+    thread {
+        try {
+            LoraBrowse.download(h, tmp, { cancelled }, LoraBrowse.MODEL_MAX_MB, resume = true) { got, total ->
+                val all = maxOf(total, h.sizeMb.toLong() shl 20)
+                runOnUiThread { if (!cancelled) { bar.isIndeterminate = false; bar.max = (all shr 20).toInt(); bar.progress = (got shr 20).toInt() } }
+                if (!cancelled) { bd.determinate((all shr 20).toInt(), (got shr 20).toInt()); bd.text(tr(R.string.downloading_s_d_d_mb).format(h.file, got shr 20, all shr 20)) }
+                notifyDl(got, all, cancelled)
+            }
+            if (cancelled) return@thread
+            bd.dismiss(); nm.cancel(nid)
+            // 待转换条目：custom/<name>.pending/（raw + 元数据），模型页里暗淡显示，点击询问转换
+            val pname = Custom.freeName(models.root, h.file.substringBeforeLast('.'))
+            val pdir = File(Custom.root(models.root), "$pname.pending").apply { mkdirs() }
+            runCatching { tmp.copyTo(File(pdir, "raw.safetensors"), overwrite = true) }
+            val info0 = org.json.JSONObject().put("pending_convert", true).put("fmt", h.fmt)
+            h.defaults?.let { d -> info0.put("defaults", org.json.JSONObject().put("sampler", d.sampler).put("scheduler", d.scheduler).put("shift", d.shift.toDouble()).put("cfg", d.cfg.toDouble()).put("steps", d.steps)) }
+            runCatching { File(pdir, "info.json").writeText(info0.toString()) }
+            runOnUiThread {
+                android.app.AlertDialog.Builder(this).setTitle(tr(R.string.importing_model))
+                    .setMessage(tr(R.string.model_downloaded_pending, pname))
+                    .setPositiveButton("OK", null).show()
+            }
+        } catch (e: Throwable) {
+            bd.dismiss(); nm.cancel(nid)
+            if (!cancelled) runOnUiThread { android.widget.Toast.makeText(this, tr(R.string.failed) + (e.message ?: ""), android.widget.Toast.LENGTH_LONG).show() }
+        } finally {
+            runOnUiThread { if (running) { running = false; goBtn.text = tr(R.string.generate); bar.visibility = View.INVISIBLE; route() } }
+        }
     }
 }
+
 
 /** At the foot of the extended settings: bringing a model in; the format it is converted to is asked first, in the step itself. */
 internal fun MainActivity.importSection(): View {
@@ -455,27 +561,88 @@ internal fun MainActivity.pickFormat(src: String, then: () -> Unit) {
     val labels = fmts.map { labels0[all.indexOf(it)] }.toTypedArray()
     val title = tr(R.string.convert_to) + if (src.isEmpty()) "" else "  ·  " + tr(R.string.source_s).format(ModelSrc.label(src))
     AlertDialog.Builder(this).setTitle(title)
-        .setSingleChoiceItems(labels, fmts.indexOf(Advanced.convertFormat).coerceAtLeast(0)) { d, i -> Advanced.convertFormat = fmts[i]; d.dismiss(); then() }
+        .setSingleChoiceItems(labels, fmts.indexOf(Advanced.convertFormat).coerceAtLeast(0)) { d, i ->
+            Advanced.convertFormat = fmts[i]; d.dismiss(); confirmFormat(fmts[i], then)
+        }
         .setNegativeButton(tr(R.string.cancel), null).show()
 }
 
-/** Brings one LoRA file in, on the calling thread: [fetch] puts it in the cache, then it is converted and selected. */
-internal fun MainActivity.importLora(name: String, page: String? = null, words: List<String> = emptyList(), fetch: (File) -> Unit) {
+/** 第 6 项：量化选完再确认一次（「将导入并转换为 INT8 版本？」），确认后才开始导入 */
+private fun MainActivity.confirmFormat(fmt: String, then: () -> Unit) {
+    val short = when (fmt) { "f16" -> "FP16"; "i8" -> "INT8"; "q8" -> "Q8"; "q4" -> "Q4"; else -> fmt.uppercase() }
+    AlertDialog.Builder(this).setTitle(tr(R.string.import_convert_confirm_title))
+        .setMessage(tr(R.string.import_convert_confirm, short))
+        .setPositiveButton(tr(R.string.confirm)) { _, _ -> then() }
+        .setNegativeButton(tr(R.string.cancel), null).show()
+}
+
+/** 点击"待转换"条目：弹窗询问是否现在转换；转换完清掉 pending 标记并选中 */
+internal fun MainActivity.askConvertPending(d: File, promptEt: EditText?) {
+    val raw = File(d, "raw.safetensors")
+    if (!raw.isFile) { android.widget.Toast.makeText(this, tr(R.string.failed) + " raw.safetensors missing", android.widget.Toast.LENGTH_LONG).show(); return }
+    val name = d.name
+    val page = loraInfo(d).optString("page", "").ifEmpty { null }
+    val words = loraInfo(d).optJSONArray("triggers")?.let { t -> (0 until t.length()).map { t.optString(it) } } ?: emptyList()
+    AlertDialog.Builder(this).setTitle(tr(R.string.lora_importing))
+        .setMessage(tr(R.string.lora_convert_ask, name))
+        .setPositiveButton(tr(R.string.confirm)) { _, _ ->
+            val bd = BusyDialog(this, tr(R.string.lora_importing)).apply { show(); text(tr(R.string.lora_converting_pct, 0)) }
+            thread {
+                try {
+                    // importLora 会清空重建 out 目录并重写 info.json，所以 raw 先复制到 cache 再转，完成后清 pending 标记
+                    val tmp = File(cacheDir, "lora_in.safetensors"); raw.copyTo(tmp, overwrite = true)
+                    val msg = importLora(name, page = page, words = words, fetch = { _ -> }, progress = { s -> bd.text(s) })
+                    runCatching { loraSetPending(d, false) }   // info.json 已被 importLora 重写，此调用写回 pending=false（新 info 默认无此键，写 false 即可清除语义）
+                    runCatching { File(d, "raw.safetensors").delete() }
+                    bd.dismiss()
+                    runOnUiThread { android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show() }
+                } catch (e: Throwable) {
+                    bd.dismiss()
+                    runOnUiThread { android.widget.Toast.makeText(this, tr(R.string.failed) + (e.message ?: ""), android.widget.Toast.LENGTH_LONG).show() }
+                }
+            }
+        }
+        .setNegativeButton(tr(R.string.cancel), null).show()
+}
+
+/** Brings one LoRA file in, on the calling thread: [fetch] puts it in the cache, then it is converted and selected.
+ *  [progress] gets the stage text; returns the final message (or the failure's). */
+internal fun MainActivity.importLora(name: String, page: String? = null, words: List<String> = emptyList(), fetch: (File) -> Unit, progress: ((String) -> Unit)? = null): String {
     val tmp = File(cacheDir, "lora_in.safetensors")
     var made: File? = null   // the LoRA's folder once conversion starts: a failure removes it, or it showed up as a LoRA
     var targetModel: String? = null
+    var result = ""
     try {
-        fetch(tmp); status(tr(R.string.converting_the_lora))
+        fetch(tmp); status(tr(R.string.converting_the_lora)); progress?.invoke(tr(R.string.converting_the_lora))
+        // 第 3 项（体验）：文件总大小已知，转换按张量字节数报确定进度
+        val totalBytes = runCatching { tmp.length() }.getOrDefault(0L)
+        var doneBytes = 0L
+        fun tick(bytes: Long) {
+            if (totalBytes <= 0) return
+            doneBytes += bytes
+            val pct = ((doneBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
+            progress?.invoke(tr(R.string.lora_converting_pct, pct))
+        }
         // the file says which model it is for; the model on screen only decides when the file does not
         val model = LoraImport.detect(tmp) ?: loraModel; targetModel = model
         val out = File(loraRoot(model), name); out.deleteRecursively(); made = out
+        // 进度线程：转换期间按输出目录累计大小 / 源文件大小近似（LoraImport 内部是逐张量顺序写）
+        var converting = true
+        val progThread = if (totalBytes > 0) thread {
+            while (converting) {
+                val got = out.walkTopDown().filter { it.isFile }.map { it.length() }.sum()
+                val pct = ((got * 100) / totalBytes).toInt().coerceIn(0, 99)
+                progress?.invoke(tr(R.string.lora_converting_pct, pct))
+                try { Thread.sleep(200) } catch (_: InterruptedException) { return@thread }
+            }
+        } else null
         val r = when (model) {
             "sdxl" -> LoraImport.convertSdxl(tmp, out)
             "anima" -> LoraImport.convertAnima(tmp, out)
             "moss" -> LoraImport.convertMoss(tmp, out)
             "klein", "klein9" -> LoraImport.convertKlein(tmp, out)
             else -> LoraImport.convert(tmp, out)   // Krea 2
-        }
+        }.also { converting = false; progThread?.join(400); progress?.invoke(tr(R.string.lora_converting_pct, 100)) }
         // Anima's modulation Linears count as in only with a bundle that computes the modulations on the CPU
         val mods = r.adaln > 0 && Adaln.present(File(models.root, "anima_bundle"))
         val used = r.pairs + (if (mods) r.adaln else 0); val left = r.skipped + (if (mods) 0 else r.adaln)
@@ -483,22 +650,26 @@ internal fun MainActivity.importLora(name: String, page: String? = null, words: 
         // the trigger words: the file's own (ss_tag_frequency) when it has them, else the ones its Civitai page lists
         if (words.isNotEmpty() && loraInfo(out).optJSONArray("triggers") == null) runCatching { File(out, "info.json").writeText(loraInfo(out).put("triggers", org.json.JSONArray(words)).put("triggers_from", "civitai").toString()) }
         Logs.add("lora triggers: " + (loraInfo(out).optJSONArray("triggers")?.let { t -> (0 until t.length()).joinToString(", ") { t.optString(it) } } ?: "none") + if (words.isNotEmpty()) " (Civitai: ${words.joinToString(", ")})" else "")
-        setLoraList(model, listOf(name to 100))
-        status(ModelKind.family(model) + " · " + tr(R.string.lora_added, name, used) + (if (left > 0) tr(R.string.lora_left_out, left) else ""))
+        setLoraList(model, listOf(name to loraRememberedPct(model, name)))
+        mossStepLoraAuto(model, out)
+        result = ModelKind.family(model) + " · " + tr(R.string.lora_added, name, used) + (if (left > 0) tr(R.string.lora_left_out, left) else "")
+        status(result)
     } catch (e: Throwable) {
         made?.deleteRecursively()
         val diag = if (tmp.isFile) " · ${LoraImport.diagnose(tmp, targetModel)}" else ""
         Logs.add("lora convert failed: ${e.message}$diag")
-        status(tr(R.string.failed) + when (e.message) {
+        result = tr(R.string.failed) + when (e.message) {
             LoraImport.UNSUPPORTED -> tr(R.string.lora_plain_only)
             LoraBrowse.LOGIN -> tr(R.string.lora_needs_login)
-            else -> e.message ?: e.javaClass.simpleName })
+            else -> e.message ?: e.javaClass.simpleName }
+        status(result)
         // about half of the popular files are like this: the page is one tap away, and the browser's download goes in with "Add a LoRA file"
         if (e.message == LoraBrowse.LOGIN) page?.let { url -> runOnUiThread {
             AlertDialog.Builder(this).setMessage(tr(R.string.lora_needs_login))
                 .setPositiveButton(tr(R.string.open_the_page)) { _, _ -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }
                 .setNegativeButton(tr(R.string.cancel), null).show() } }
     } finally { tmp.delete(); runOnUiThread { loraLabel(); loraRefill?.invoke() } }
+    return result
 }
 
 /** the models with fine-tunes to find online, the installed ones */
@@ -573,9 +744,59 @@ internal fun MainActivity.loraBrowser(forModels: Boolean = false) {
             .setMessage(tr(R.string.lora_download_ask, h.sizeMb, h.creator) + "\n" + h.page)
             .setNeutralButton(tr(R.string.open_the_page)) { _, _ -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(h.page))) } }
             .setPositiveButton(tr(R.string.download_it)) { _, _ ->
-                dlg?.dismiss(); Logs.add("lora download from ${if (h.repo != null) "hugging face" else "civitai"}, ${h.sizeMb}MB")
+                // 第 5 项改版：进度弹窗右上角可关（下载继续，进通知栏）；下载完成后只落盘为"待转换"条目，转换由用户点击触发
+                Logs.add("lora download from ${if (h.repo != null) "hugging face" else "civitai"}, ${h.sizeMb}MB")
                 val name = h.name.replace(Regex("[^\\p{L}\\p{N} ._-]"), "_").trim().take(40).ifEmpty { "lora" }
-                thread { importLora(name, h.page, h.words) { tmp -> LoraBrowse.download(h, tmp, { false }) { got, total -> status(tr(R.string.lora_downloading, got shr 20, maxOf(total shr 20, h.sizeMb.toLong()))) } } }
+                var cancelled = false
+                var bdRef: BusyDialog? = null
+                fun dlNotify(got: Long, total: Long, off: Boolean) {
+                    runCatching {
+                        val nm = getSystemService(android.app.NotificationManager::class.java)
+                        val ch = "dl"; nm.createNotificationChannel(android.app.NotificationChannel(ch, tr(R.string.progress), android.app.NotificationManager.IMPORTANCE_LOW))
+                        val id = ("dl_" + name).hashCode()
+                        if (off) { nm.cancel(id); return }
+                        nm.notify(id, android.app.Notification.Builder(this, ch).setSmallIcon(android.R.drawable.ic_menu_gallery)
+                            .setContentTitle(tr(R.string.lora_importing)).setContentText("${name} · ${got shr 20}/${maxOf(total, h.sizeMb.toLong()) shr 20}MB")
+                            .setOngoing(true).setOnlyAlertOnce(true)
+                            .setProgress((maxOf(total, h.sizeMb.toLong() shl 20) shr 20).toInt().coerceAtLeast(1), (got shr 20).toInt(), total <= 0).build())
+                    }
+                }
+                bdRef = BusyDialog(this, tr(R.string.lora_importing),
+                    stop = { cancelled = true; bdRef?.dismiss(); dlNotify(0, 0, true) },
+                    close = { dlNotify(0, h.sizeMb.toLong() shl 20, false) }).apply {
+                    show(); text(tr(R.string.lora_downloading, 0, h.sizeMb))
+                }
+                val bd = bdRef!!
+                thread {
+                    try {
+                        val tmp = File(cacheDir, "lora_in.safetensors")
+                        LoraBrowse.download(h, tmp, { cancelled }, LoraBrowse.MAX_MB, resume = true) { got, total ->
+                            val max = maxOf(total shr 20, h.sizeMb.toLong())
+                            if (!cancelled) { bd.determinate(max.toInt(), (got shr 20).toInt()); bd.text(tr(R.string.lora_downloading, got shr 20, max)) }
+                            runOnUiThread { dlNotify(got, total, cancelled) }
+                        }
+                        if (cancelled) return@thread
+                        // 下载完成：落盘为"待转换"条目（暗淡显示），通知栏提示，不自动转换
+                        bd.dismiss()
+                        val model = runCatching { LoraImport.detect(tmp) ?: loraModel }.getOrDefault(loraModel)
+                        val out = File(loraRoot(model), name); out.deleteRecursively(); out.mkdirs()
+                        runCatching { tmp.copyTo(File(out, "raw.safetensors"), overwrite = true) }
+                        val info0 = loraInfo(out).put("pending_convert", true)
+                        h.page?.let { info0.put("page", it) }
+                        h.words.takeIf { it.isNotEmpty() }?.let { w -> if (info0.optJSONArray("triggers") == null) info0.put("triggers", org.json.JSONArray(w)).put("triggers_from", "civitai") }
+                        runCatching { File(out, "info.json").writeText(info0.toString()) }
+                        tmp.delete()
+                        runOnUiThread {
+                            loraLabel(); loraRefill?.invoke()
+                            android.app.AlertDialog.Builder(this).setTitle(tr(R.string.lora_importing))
+                                .setMessage(tr(R.string.lora_downloaded_pending, name))
+                                .setPositiveButton("OK", null).show()
+                        }
+                    } catch (e: Throwable) {
+                        bd.dismiss()
+                        if (!cancelled) runOnUiThread { android.widget.Toast.makeText(this, tr(R.string.failed) + (e.message ?: ""), android.widget.Toast.LENGTH_LONG).show() }
+                    }
+                }
             }.setNegativeButton(tr(R.string.cancel), null).show()
     }
     fun load(fresh: Boolean) {

@@ -212,6 +212,12 @@ internal fun MainActivity.settings() {
     }
     // off by default: a picture is looked at first and saved with the Save button
     val auto = toggle(tr(R.string.opt_auto_save), prefs.getBoolean("auto_save", false)) { prefs.edit().putBoolean("auto_save", it).apply(); it }
+    // 提示词框：超过初始高度 2.5 倍后不再拉高、改为框内滚动（默认关：保持随文本拉高）
+    val pscroll = toggle(tr(R.string.opt_prompt_scroll), prefs.getBoolean("prompt_scroll", false)) { on ->
+        prefs.edit().putBoolean("prompt_scroll", on).apply()
+        promptEtRef?.let { applyPromptScroll(it, on) }
+        on
+    }
     // language: the phone's, or one picked here. The screen is rebuilt at once; not while something is running.
     // (no "system" chip: the first screen always picks one, and a phone language the app lacks fell back to English anyway)
     val langs = listOf("en", "ko", "zh", "zh-TW", "ja", "ru", "es", "pt-BR", "de", "fr")
@@ -298,18 +304,18 @@ internal fun MainActivity.settings() {
     // 严格分类：两个视角各判一次，一致才归类（更准，稍慢）
     val strict = toggle(tr(R.string.cls_strict), Advanced.strictClassify) { Advanced.strictClassify = it; it }
     val clsRow = column(note(tr(R.string.cls_hint)), classify, strict.view, thTv, thSb).apply { setPadding(0, px(8), 0, 0) }
-    // 引擎块常驻预留：1500–4000MB，默认 3500。越低越快但占内存越多
+    // 引擎块常驻预留：1000–4000MB，默认 3500。越低越快但占内存越多
     val resTv = note(tr(R.string.reserve_hint).format(Advanced.blockReserveMb), 13f)
     val resSb = android.widget.SeekBar(this).apply {
-        max = 250; progress = ((Advanced.blockReserveMb - 1500) / 10).coerceIn(0, 250)
+        max = 300; progress = ((Advanced.blockReserveMb - 1000) / 10).coerceIn(0, 300)
         progressTintList = android.content.res.ColorStateList.valueOf(ACCENT); thumbTintList = android.content.res.ColorStateList.valueOf(ACCENT)
         setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(b: android.widget.SeekBar?, v: Int, u: Boolean) {
-                resTv.text = tr(R.string.reserve_hint).format(1500 + v * 10)
+                resTv.text = tr(R.string.reserve_hint).format(1000 + v * 10)
             }
             override fun onStartTrackingTouch(b: android.widget.SeekBar?) {}
             override fun onStopTrackingTouch(b: android.widget.SeekBar?) {
-                b?.let { Advanced.blockReserveMb = 1500 + it.progress * 10 }
+                b?.let { Advanced.blockReserveMb = 1000 + it.progress * 10 }
             }
         })
     }
@@ -320,7 +326,7 @@ internal fun MainActivity.settings() {
         it
     }
     val resRow = column(note(tr(R.string.reserve_title)), resTv, resSb, warm.view).apply { setPadding(0, px(8), 0, 0) }
-    val box = column(*listOfNotNull(note(tr(R.string.language)), langRow, auto.view, adult.view.takeIf { BuildConfig.ADULT_OPTION }, adv.view,
+    val box = column(*listOfNotNull(note(tr(R.string.language)), langRow, auto.view, pscroll.view, adult.view.takeIf { BuildConfig.ADULT_OPTION }, adv.view,
         privRow, nsfwRow, clsRow, resRow,
         button(tr(R.string.models)) { if (!running) { dlg?.dismiss(); setup() } },
         button(tr(R.string.license_and_notices)) { notices() },
@@ -464,6 +470,8 @@ internal fun MainActivity.extendedPanel(rebuild: () -> Unit): LinearLayout {
         refineCache.view, parallelRefine.view,
         button(tr(R.string.adv_reset)) {
             Advanced.resetSampling()
+            resetModelDefaults()   // 第 11 项：步数、比例/尺寸也恢复默认（MOSS：8 步 / 1:1 1024×1024 / turbo4）
+            route()                // 主界面读回默认值（设置弹窗仍在上面）
             rebuild()
         }).toTypedArray())
 }

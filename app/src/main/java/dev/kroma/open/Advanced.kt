@@ -52,7 +52,7 @@ object Advanced {
     var defaultsOf: (String) -> Defaults? = { null }
     val KREA_TURBO = Defaults("euler", "krea", 3f, 1f, 8)
     val KREA_BASE = Defaults("euler", "simple", 3f, 3.5f, 28)
-    val MOSS_TURBO = Defaults("turbo8", "simple", 5f, 1f, 8)
+    val MOSS_TURBO = Defaults("turbo4", "simple", 5f, 1f, 4)   // 第 11 项：MOSS 默认 turbo4（4 步蒸馏对）/ simple / shift 5 / cfg 1 / 4 步
     /** FLUX.2 Klein: the built-in models are distilled (4 steps, one pass); a base (not distilled) fine-tune wants CFG and more steps */
     val KLEIN_TURBO = Defaults("euler", "simple", 3f, 1f, 4)
     val KLEIN_BASE = Defaults("euler", "simple", 3f, 4f, 25)
@@ -81,8 +81,8 @@ object Advanced {
     var nodeGraph: Boolean get() = p.getBoolean("node_graph", false); set(v) { p.edit().putBoolean("node_graph", v).apply() }
     /** how chosen LoRAs reach the blocks (Engine's loraMode): "run", "bake" (copy kept) or "bake_once" (copy removed after) */
     var loraMode: String get() = p.getString("lora_mode", "run") ?: "run"; set(v) { p.edit().putString("lora_mode", v).apply() }
-    /** 引擎块常驻的内存预留（MB）：越低常驻越多、每步读得越少，但占内存越多。1500–4000，默认 3500（上游行为） */
-    var blockReserveMb: Int get() = p.getInt("block_reserve_mb", 3500).coerceIn(1500, 4000); set(v) { p.edit().putInt("block_reserve_mb", v.coerceIn(1500, 4000)).apply() }
+    /** 引擎块常驻的内存预留（MB）：越低常驻越多、每步读得越少，但占内存越多。1000–4000，默认 3500（上游行为） */
+    var blockReserveMb: Int get() = p.getInt("block_reserve_mb", 3500).coerceIn(1000, 4000); set(v) { p.edit().putInt("block_reserve_mb", v.coerceIn(1000, 4000)).apply() }
     /** 引擎保温：后台轻触非驻留块文件，防止闲置后页缓存被逐出（耗电极小，默认关） */
     var keepWarm: Boolean get() = p.getBoolean("engine_keep_warm", false); set(v) { p.edit().putBoolean("engine_keep_warm", v).apply() }
     /** 相册严格分类：两个视角各判一次，一致才归类（更准，稍慢） */

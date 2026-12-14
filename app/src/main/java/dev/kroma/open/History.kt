@@ -44,7 +44,9 @@ object History {
     fun meta(f: File): JSONObject = metaCache.get(f.path) ?: runCatching { JSONObject(jsonOf(f).readText()) }.getOrDefault(JSONObject()).also { metaCache.put(f.path, it) }
     fun fav(f: File) = meta(f).optBoolean("fav", false)
     fun setFav(f: File, v: Boolean) { runCatching { jsonOf(f).writeText(meta(f).put("fav", v).toString()) } }
-    fun delete(f: File) { f.delete(); jsonOf(f).delete() }
+    /** 历史文件被删除后的通知（主页会话图联动：MainActivity 挂上 removeShotForHistory） */
+    var onDelete: ((File) -> Unit)? = null
+    fun delete(f: File) { f.delete(); jsonOf(f).delete(); onDelete?.invoke(f) }
 
 
     private val thumbs = object : android.util.LruCache<String, android.graphics.Bitmap>(240) { }

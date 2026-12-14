@@ -541,4 +541,16 @@
 <string name="reference_pictures_add_d" formatted="false">"Reference pictures (edit): %d · tap to add"</string>
 <string name="up_to_3_references_remove_one">"Up to 3 reference pictures: tap ✕ on one to remove it"</string>
 <string name="remove_this_reference">"Remove this reference"</string>upstream/main
+    <string name="history_kept_favorites">Multi-delete skipped %1$d favorited picture(s)</string>
+    <string name="opt_prompt_scroll">Prompt box scrollbar (scroll inside after 18 lines)</string>
+    <string name="lora_importing">Importing the LoRA</string>
+    <string name="importing_model">Importing model</string>
+    <string name="import_convert_confirm_title">Confirm import</string>
+    <string name="import_convert_confirm">Import and convert to %1$s version?</string>
+    <string name="lora_converting_pct" formatted="false">Converting the LoRA… %1$d%%</string>
+    <string name="pending_convert">pending conversion</string>
+    <string name="lora_downloaded_pending">"%1$s" downloaded. It is now in the LoRA list marked as pending conversion — tap it there to convert.</string>
+    <string name="lora_convert_ask">Convert "%1$s" now?</string>
+    <string name="model_downloaded_pending">"%1$s" downloaded. It is now in the model list marked as pending conversion — tap it there to convert.</string>
+    <string name="model_convert_ask">Convert "%1$s" now?</string>
 </resources>

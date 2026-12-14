@@ -541,4 +541,16 @@
 <string name="reference_pictures_add_d" formatted="false">"参考图（编辑）：%d 张 · 点按添加"</string>
 <string name="up_to_3_references_remove_one">"参考图最多 3 张：点图上的 ✕ 可移除"</string>
 <string name="remove_this_reference">"移除此参考图"</string>upstream/main
+    <string name="history_kept_favorites">批量删除跳过了 %1$d 张收藏图片</string>
+    <string name="opt_prompt_scroll">提示词滚动条（超过 18 行后框内滚动）</string>
+    <string name="lora_importing">正在导入 LoRA</string>
+    <string name="importing_model">正在导入模型</string>
+    <string name="import_convert_confirm_title">确认导入</string>
+    <string name="import_convert_confirm">将导入并转换为 %1$s 版本？</string>
+    <string name="lora_converting_pct" formatted="false">正在转换 LoRA… %1$d%%</string>
+    <string name="pending_convert">待转换</string>
+    <string name="lora_downloaded_pending">“%1$s”下载完成，已加入 LoRA 列表（待转换状态）——在列表中点击它进行转换。</string>
+    <string name="lora_convert_ask">现在转换“%1$s”吗？</string>
+    <string name="model_downloaded_pending">“%1$s”下载完成，已加入模型列表（待转换状态）——在列表中点击它进行转换。</string>
+    <string name="model_convert_ask">现在转换“%1$s”吗？</string>
 </resources>

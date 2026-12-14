@@ -1,3 +1,6 @@
+
+> # 欢迎上游仓库Pixfanthav/Kroma随意使用、同步、搬运、修改并使用我的一切代码和功能
+
 > # ⚠️ 这是 Kroma 的个人 fork，不是上游项目
 >
 > **本仓库所有核心功能、模型、推理引擎都来自上游 [Pixfanthav/Kroma](https://github.com/Pixfanthav/Kroma)。**
@@ -9,6 +12,7 @@
 >
 > ---
 >
+> # The upstream repository Pixfanthav/Kroma is welcome to freely use, synchronize, port, modify, and incorporate any of my code and features.
 > # ⚠️ This is a personal fork, not the upstream project
 >
 > **All the core features, models and the NPU engine come from upstream [Pixfanthav/Kroma](https://github.com/Pixfanthav/Kroma).**

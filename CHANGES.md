@@ -1,5 +1,15 @@
 # Changes in this fork
 
+## v0.11.2-hex.12
+
+- **Prompt box scrolling, reworked**: past 18 lines the box scrolls inside itself, at the same 1:1 sensitivity as the page scroll, with a long inertial tail. Swiping no longer opens the keyboard (a flick only scrolls, a tap opens it), the caret lands exactly on the word that was tapped, text selection needs a 700 ms hold (a tap leaves it), and focusing only keeps the tapped line in view instead of pushing the whole 18-line box onto the screen - so the model row is no longer pinned and the bottom lines are no longer hidden behind the Generate button or the keyboard.
+- **Model / LoRA import progress dialog**: it can be closed (the download keeps going and the progress moves to the notification bar). A finished online download is stored as a dimmed "pending conversion" entry; tap it to convert. Importing asks once more before converting to a format.
+- **Per-model memory**: steps, canvas (ratio/size) and LoRA strengths are remembered per model and restored on switch; "Reset" in the advanced settings restores that model's defaults.
+- The engine block reserve slider now shows its real 1000-4000 MB range.
+- History: deleting a picture also removes its cache file and the pending copy; a bulk delete skips favourited pictures.
+- MOSS defaults are now turbo4 / simple / 4 steps.
+- Dark mode: dialog buttons use the theme accent, and switching between light and dark no longer leaves a bright system bar behind.
+
 ## v0.11.0-hex.43
 
 - **History scrolling fixed**: thumbnails decode through a single low-priority queue instead of one thread per cell (the first entry and every filter change used to spawn 60 decoders at once); RGB_565 halves the thumbnail memory; cache widened to 240.

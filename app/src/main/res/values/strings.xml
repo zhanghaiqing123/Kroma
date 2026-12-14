@@ -535,7 +535,10 @@
     <string name="translation_only_from">"Translation works from Korean, Japanese, Chinese and Russian into English. In other languages, write the prompt in English."</string>
     <string name="opt_light">"Light mode"</string>
     <string name="trial_anima_first">"Trial support on this chip. Try Anima first: if Anima fails here, the other models will not work either."</string>
-    <string name="info_finetune_s" formatted="false">"Fine-tune: %s"</string>upstream/main
-    <string name="cls_strict">Strict classification (two views must agree; slower, fewer mistakes)</string>
-    <string name="encoding_prompt">Encoding the prompt: layer %1$d of %2$d · %3$d s</string>
+<string name="info_finetune_s" formatted="false">"Fine-tune: %s"</string>
+<string name="cls_strict">Strict classification (two views must agree; slower, fewer mistakes)</string>
+<string name="encoding_prompt">Encoding the prompt: layer %1$d of %2$d · %3$d s</string>
+<string name="reference_pictures_add_d" formatted="false">"Reference pictures (edit): %d · tap to add"</string>
+<string name="up_to_3_references_remove_one">"Up to 3 reference pictures: tap ✕ on one to remove it"</string>
+<string name="remove_this_reference">"Remove this reference"</string>upstream/main
 </resources>

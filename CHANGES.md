@@ -1,5 +1,12 @@
 # Changes in this fork
 
+## v0.11.2-hex.14
+
+- **LoRA templates** (LoRA page → "LoRA templates"): save a combination of LoRAs with its own weights, per model kind (all Anima models share their templates, all MOSS-Image models theirs, ...). A template stores only its own copy: renaming it, adding/removing a LoRA, changing a weight or deleting the template never touches the LoRA files or the LoRAs in use, and the same LoRA can sit in several templates with different weights. A LoRA that is missing (or still pending conversion) is shown grey, kept in the template, and skipped when deploying.
+- **Deploy** a template (asked each time): **replace** the mounted LoRAs (step accelerator LoRAs are kept) or **add** them to what is mounted (a LoRA in both takes the template's weight). Only LoRAs that exist are mounted; the prompt's trigger words follow as with a manual mount/unmount. **Unmount** takes only that template's LoRAs off again (step accelerators untouched) and keeps the template. Templates deployed by adding are marked deployed separately; a replace deploy clears the other marks.
+- The current LoRAs can be saved as a template; LoRAs are added to a template from the model's list (step accelerators are never offered).
+- Dark mode: the LoRA template pages and dialogs (and the LoRA list / online LoRA browser) now follow the app's own colours instead of the platform's white button strip and teal OK; the v31 theme copy got the accent colours it was missing.
+
 ## v0.11.2-hex.12
 
 - **Prompt box scrolling, reworked**: past 18 lines the box scrolls inside itself, at the same 1:1 sensitivity as the page scroll, with a long inertial tail. Swiping no longer opens the keyboard (a flick only scrolls, a tap opens it), the caret lands exactly on the word that was tapped, text selection needs a 700 ms hold (a tap leaves it), and focusing only keeps the tapped line in view instead of pushing the whole 18-line box onto the screen - so the model row is no longer pinned and the bottom lines are no longer hidden behind the Generate button or the keyboard.

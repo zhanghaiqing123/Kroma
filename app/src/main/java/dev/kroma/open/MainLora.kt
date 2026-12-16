@@ -226,6 +226,7 @@ internal fun MainActivity.loraSheet(d: File, promptEt: EditText?, after: () -> U
                 .setNegativeButton(tr(R.string.cancel), null).show() }
         .setNegativeButton(tr(R.string.cancel), null).show()
     dlg.window?.setBackgroundDrawable(round(CARD, 20))
+    dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.apply { setTextColor(ACCENT); setTypeface(typeface, Typeface.BOLD) }
     dlg.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(Color.rgb(0xE5, 0x5B, 0x5B))
 }
 
@@ -321,12 +322,20 @@ internal fun MainActivity.loraDialog(promptEt: EditText? = null) {
         override fun afterTextChanged(e: android.text.Editable?) = fill()
     })
     fill(); loraRefill = { fill() }
-    val v = column(text("LoRA", 20f, true), search, list,
+    // 新：LoRA 模板（保存的 LoRA 组合，一键部署/取消挂载；配置与实际挂载互不影响）
+    var tplBtn: Button? = null
+    tplBtn = button(tplEntryLabel(model)) {
+        loraTemplatesDialog(promptEt).setOnDismissListener { tplBtn?.text = tplEntryLabel(model) }
+    }
+    val v = column(text("LoRA", 20f, true), search, list, tplBtn,
         button(tr(R.string.add_a_lora_file)) { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_LORA) },
         button(tr(R.string.find_a_lora)) { dlg?.dismiss(); loraBrowser() },
         button(loraModeLabel()) { pickLoraMode { dlg?.dismiss(); loraDialog(promptEt) } },
         note(tr(R.string.lora_help))).apply { setBackgroundColor(BG) }
     dlg = AlertDialog.Builder(this).setView(ScrollView(this).apply { addView(v) }).setPositiveButton("OK", null).setOnDismissListener { loraRefill = null }.show()
+    // 暗色/浅色都跟 App 自己的配色走（平台默认的白色按钮条、青色 OK 在这里不适用）
+    dlg?.window?.setBackgroundDrawable(round(BG, 20))
+    dlg?.getButton(AlertDialog.BUTTON_POSITIVE)?.apply { setTextColor(ACCENT); setTypeface(typeface, Typeface.BOLD) }
 }
 
 /**
@@ -884,6 +893,8 @@ internal fun MainActivity.loraBrowser(forModels: Boolean = false) {
     val help = if (forModels) tr(R.string.fine_tunes_of_this_model_the) else tr(R.string.lora_browse_help)
     val v = column(titleTv, note(help), kindRow, srcRow, keyBtn, queryEt, sortRow, list, info, more).apply { setBackgroundColor(BG) }
     dlg = AlertDialog.Builder(this).setView(ScrollView(this).apply { addView(v) }).setPositiveButton("OK", null).setOnDismissListener { asked++ }.show()
+    dlg?.window?.setBackgroundDrawable(round(BG, 20))
+    dlg?.getButton(AlertDialog.BUTTON_POSITIVE)?.apply { setTextColor(ACCENT); setTypeface(typeface, Typeface.BOLD) }
     load(true)
 }
 

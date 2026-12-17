@@ -287,7 +287,9 @@ internal fun MainActivity.promptTemplatesDialog(promptEt: EditText? = null, afte
     fun fill() {
         list.removeAllViews()
         val st = ptplState(series)
-        val sw = toggle(tr(R.string.ptpl_switch), ptplEnabled()) { want -> prefs.edit().putBoolean(PT_ON_KEY, want).apply(); want }
+        val sw = toggle(tr(R.string.ptpl_switch), ptplEnabled()) { want ->
+            prefs.edit().putBoolean(PT_ON_KEY, want).apply(); promptEt?.let { highlightPromptKeywords(it) }; promptRecount?.invoke(); want
+        }
         ptplPut(list, sw.view, 0)
         ptplPut(list, note(tr(R.string.ptpl_switch_hint), 12f))
         if (st.templates.isEmpty()) ptplPut(list, note(tr(R.string.ptpl_none)))
@@ -414,34 +416,38 @@ internal fun MainActivity.promptTemplateEditor(id: String?, series: String, prom
 
 /** the row on the main screen over the prompt box: [template name] [Configure] [Inject] */
 internal fun MainActivity.promptTplRow(promptEt: EditText): LinearLayout {
-    var nameBtn: Button? = null
-    nameBtn = button(ptplLabel()) {
-        promptTemplatePicker(promptEt) { nameBtn?.text = ptplLabel(); highlightPromptKeywords(promptEt) }
-    }.apply {
-        setTextSize(13f); gravity = Gravity.START or Gravity.CENTER_VERTICAL; setPadding(px(10), 0, px(10), 0)
-        minHeight = px(38); minimumHeight = px(38); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+    val h = px(32)
+    var nameTv: TextView? = null
+    fun refreshAll() { nameTv?.text = ptplLabel(); highlightPromptKeywords(promptEt); promptRecount?.invoke() }
+    fun seg(text: String, size: Float, onTap: () -> Unit): TextView = TextView(this).apply {
+        this.text = text; textSize = size; setTextColor(INK); gravity = Gravity.CENTER; setSingleLine()
+        maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; isClickable = true; isFocusable = true
+        background = ripple(round(android.graphics.Color.TRANSPARENT, 12), 12)
+        setOnClickListener { onTap() }
     }
-    val nb = nameBtn!!
-    // the two side buttons are a little smaller than the name one, and all three are the same height
-    fun tiny(label: String, on: () -> Unit) = ptplSmallButton(label, on).apply {
-        setTextSize(12f); minHeight = px(38); minimumHeight = px(38); setPadding(px(8), 0, px(8), 0)
+    fun divider() = View(this).apply { setBackgroundColor(HAIR) }
+    nameTv = seg(ptplLabel(), 13f) { promptTemplatePicker(promptEt) { refreshAll() } }
+    val cfg = seg(tr(R.string.ptpl_configure), 12f) { promptTemplatesDialog(promptEt) { refreshAll() } }
+    val inj = seg(tr(R.string.ptpl_inject), 12f) {
+        val series = loraSeries(loraModel)
+        val st = ptplState(series)
+        val tpl = st.templates.firstOrNull { it.id == st.selected }
+        if (tpl == null) { status(tr(R.string.ptpl_none_pick)); return@seg }
+        val before = promptEt.text.toString()
+        val r = injectPromptTemplate(tpl, before)
+        if (!r.addedHeader && !r.addedFooter) { status(tr(R.string.ptpl_inject_none)); return@seg }
+        promptEt.setText(r.text); promptEt.setSelection(r.text.length)
+        val what = listOfNotNull(if (r.addedHeader) tr(R.string.ptpl_inj_header) else null, if (r.addedFooter) tr(R.string.ptpl_inj_footer) else null).joinToString(tr(R.string.ptpl_list_sep))
+        status(tr(R.string.ptpl_injected, what, r.text.length))
     }
+    // 三栏按钮组：模板名 50% · 配置 25% · 注入 25%，同一圆角底、中间细分隔线、无额外间距
     return LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        addView(nb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(tiny(tr(R.string.ptpl_configure)) { promptTemplatesDialog(promptEt) { nb.text = ptplLabel(); highlightPromptKeywords(promptEt) } },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = px(6) })
-        addView(tiny(tr(R.string.ptpl_inject)) {
-            val series = loraSeries(loraModel)
-            val st = ptplState(series)
-            val tpl = st.templates.firstOrNull { it.id == st.selected }
-            if (tpl == null) { status(tr(R.string.ptpl_none_pick)); return@tiny }
-            val before = promptEt.text.toString()
-            val r = injectPromptTemplate(tpl, before)
-            if (!r.addedHeader && !r.addedFooter) { status(tr(R.string.ptpl_inject_none)); return@tiny }
-            promptEt.setText(r.text); promptEt.setSelection(r.text.length)
-            val what = listOfNotNull(if (r.addedHeader) tr(R.string.ptpl_inj_header) else null, if (r.addedFooter) tr(R.string.ptpl_inj_footer) else null).joinToString(tr(R.string.ptpl_list_sep))
-            status(tr(R.string.ptpl_injected, what, r.text.length))
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = px(6) })
+        background = round(FIELD, 12)
+        addView(nameTv, LinearLayout.LayoutParams(0, h, 2f))
+        addView(divider(), LinearLayout.LayoutParams(px(1), h))
+        addView(cfg, LinearLayout.LayoutParams(0, h, 1f))
+        addView(divider(), LinearLayout.LayoutParams(px(1), h))
+        addView(inj, LinearLayout.LayoutParams(0, h, 1f))
     }
 }

@@ -1,5 +1,11 @@
 # Changes in this fork
 
+## v0.12.0-hex.16
+
+- **Prompt template row**: now a single segmented group (template name 50 %, Configure 25 %, Inject 25 %) with one rounded background and thin dividers; shorter (32 dp) and the name is centred; the two side segments are narrower.
+- **Prompt length counter**: counts the prompt after keyword expansion (when a keyword will be injected, the shown length is the replaced text's length).
+- Also includes the 0.12.0-hex.15 work below (Metheus 0.12.0 sync, Metheus-Qing name, local prompt templates and the usage tweaks).
+
 ## v0.12.0-hex.15
 
 Metheus 0.12.0 sync, local-first: the fork keeps its own features and only adds upstream's new ones (as agreed item by item). The app is now **Metheus-Qing** (upstream's Metheus plus our own mark); the package stays `dev.kroma.open.hex` and media folders stay `Pictures/Kroma` / `Music/Kroma`.

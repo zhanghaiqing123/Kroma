@@ -58,6 +58,7 @@ class MainActivity : Activity() {
     @Volatile internal var stepNow = -1
     @Volatile internal var stepsNow = 0
     internal var runPromptRaw: String? = null       // the prompt as typed before keyword expansion (metadata prompt_raw)
+    internal var promptRecount: (() -> Unit)? = null // 模板/开关变化后让主页重新统计提示词长度
     /** 界面上步数滑块的实时值（API 极简模式读它，而不是滞后的 prefs） */
     @Volatile internal var stepsUi = 8
     /** 界面当前的尺寸（自定义滑块的实时值；API 极简模式用） */
@@ -709,11 +710,13 @@ class MainActivity : Activity() {
         var limit = 123
         val counter = java.util.concurrent.Executors.newSingleThreadExecutor()
         var tok: QwenTok? = null
-        fun count() { val text = promptEt.text.toString()
+        fun count() {
+            val raw = promptEt.text.toString()                 // 输入框原文（用来判断统计结果是否已过期）
+            val text = expandPromptFor(loraModel, raw)        // 关键词展开后的最终文本：统计它的长度
             counter.execute {
                 val t = tok ?: runCatching { QwenTok(File(models.root, "tok")) }.getOrNull()?.also { tok = it } ?: return@execute
                 val n = t.encode(text).size
-                runOnUiThread { if (promptEt.text.toString() == text) {
+                runOnUiThread { if (promptEt.text.toString() == raw) {
                     // 不设上限：≤500 绿（最优区间）、≤1000 黄（可用，变慢）、>1000 红（很慢，慎用）
                     lenTv.text = tr(R.string.length, n, limit)
                     lenTv.setTextColor(when {
@@ -732,6 +735,7 @@ class MainActivity : Activity() {
             override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
             override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {} })
         highlightPromptKeywords(promptEt)
+        promptRecount = { count() }
         count()
         // 4..16; SDXL 4..30 (its base model is not a turbo model and wants about 25); advanced mode 4..50 (a fine-tune that is
         // not a turbo model wants about 30). The slider's max is set again as the model changes

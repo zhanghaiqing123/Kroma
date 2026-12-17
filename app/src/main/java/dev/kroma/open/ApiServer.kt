@@ -35,12 +35,18 @@ object ApiServer {
     @Volatile private var lastError: String? = null
     private var latch: CountDownLatch? = null
 
+    /** 局域网开放：监听 0.0.0.0（同一 Wi-Fi 下别的设备也能连）；默认只监听 127.0.0.1 */
+    @Volatile var lan = false
+        private set
+
     fun start(ctx: Context) {
         if (running) return
-        val p = ctx.getSharedPreferences("kroma", Context.MODE_PRIVATE).getInt("api_port", DEFAULT_PORT)
+        val pr = ctx.getSharedPreferences("kroma", Context.MODE_PRIVATE)
+        val p = pr.getInt("api_port", DEFAULT_PORT)
         port = if (p in 1024..65535) p else DEFAULT_PORT
+        lan = pr.getBoolean("api_lan", false)
         try {
-            server = ServerSocket(port, 16, InetAddress.getByName("127.0.0.1"))
+            server = ServerSocket(port, 16, InetAddress.getByName(if (lan) "0.0.0.0" else "127.0.0.1"))
         } catch (e: Exception) {
             Logs.add("api: port $port is busy (${e.message})")
             return
@@ -52,7 +58,7 @@ object ApiServer {
                 Thread { runCatching { handle(ctx, s) }.onFailure { Logs.add("api: ${it.message}") } }.apply { isDaemon = true }.start()
             }
         }.apply { isDaemon = true; start() }
-        Logs.add("api: listening on 127.0.0.1:$port")
+        Logs.add("api: listening on ${if (lan) "0.0.0.0" else "127.0.0.1"}:$port")
     }
 
     fun stop() {
@@ -123,12 +129,12 @@ object ApiServer {
 
     private fun statusJson(): String {
         val act = MainActivity.instance
-        return "{\"status\":\"ok\",\"app\":\"Kroma\",\"version\":\"${BuildConfig.VERSION_NAME}\",\"port\":$port" +
+        return "{\"status\":\"ok\",\"app\":\"Metheus-Qing\",\"version\":\"${BuildConfig.VERSION_NAME}\",\"port\":$port,\"lan\":$lan" +
             ",\"activity\":${act != null},\"busy\":${act?.running == true},\"generating\":${active != null}}" 
     }
 
     private fun propsJson(): String {
-        val act = MainActivity.instance ?: return "{\"error\":\"Kroma is not running\"}"
+        val act = MainActivity.instance ?: return "{\"error\":\"Metheus-Qing is not running\"}"
         val model = act.prefs.getString("model", "") ?: ""
         val st = act.stepsUi.takeIf { it > 0 } ?: act.prefs.getInt("steps", 8)
         return "{\"model\":\"$model\",\"steps\":$st,\"width\":${act.sizeW},\"height\":${act.sizeH}}" 
@@ -136,7 +142,7 @@ object ApiServer {
 
     private fun generate(ctx: Context, out: BufferedOutputStream, body: ByteArray) {
         val act = MainActivity.instance
-        if (act == null) { sseError(out, "Kroma is not running - open the app once"); return }
+        if (act == null) { sseError(out, "Metheus-Qing is not running - open the app once"); return }
         if (act.running || active != null) { sseError(out, "busy: another generation is running"); return }
         val job = try { buildJob(act, JSONObject(String(body, Charsets.UTF_8))) }
         catch (e: Exception) { sseError(out, "bad request: ${e.message}"); return }
@@ -209,7 +215,10 @@ object ApiServer {
                 else -> null
             }
         } else act.loraList(model)
-        return MainActivity.Job(req.optString("prompt", ""), steps, seed, w, h, model, loras)
+        // 关键词自动展开与界面共用同一套函数（对当前模型系列的全部模板生效）；不设长度上限
+        val raw = req.optString("prompt", "")
+        val expanded = act.expandPromptFor(model, raw)
+        return MainActivity.Job(expanded, steps, seed, w, h, model, loras, raw = raw)
     }
 
     // ───────────────────────── 工具 ─────────────────────────

@@ -48,7 +48,7 @@ internal fun saveSongInputs(song: File, prompt: String, seed: Long, lengthSecond
     val (style, lyrics) = Yue.split(prompt)
     runCatching {
         inputsFile(song).writeText(org.json.JSONObject().put("style", style).put("lyrics", if (lyrics.removePrefix("[Verse]").trim() == ",") "" else lyrics)
-            .put("title", title).put("seed", seed).put("yue_seconds", lengthSeconds).put("app", "Kroma").put("ai_generated", true).toString())
+            .put("title", title).put("seed", seed).put("yue_seconds", lengthSeconds).put("app", "Metheus-Qing").put("ai_generated", true).toString())
     }.onFailure { Logs.add("song inputs not kept: ${it.message}") }
 }
 

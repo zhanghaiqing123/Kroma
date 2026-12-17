@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.text.InputType
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -41,6 +42,9 @@ private const val MIN_STEPS = 1
  * then generation, for whichever model is picked (Krea 2, Anima, MOSS-Image, FLUX.2 Klein, SDXL, or YuE2 for songs): prompt,
  * steps, seed, aspect ratio, repeat count, LoRAs, and a start picture where the model takes one.
  */
+/** Krea 2 editing: kept in the code, off (its edits changed the composition and bled colour) */
+internal const val KREA_EDIT = false
+
 class MainActivity : Activity() {
     lateinit var models: Models
     val prefs by lazy { getSharedPreferences("kroma", MODE_PRIVATE) }
@@ -53,6 +57,7 @@ class MainActivity : Activity() {
     /** the step the picture being made is at (0 on), -1 before its first; and its steps: the stop button's choice */
     @Volatile internal var stepNow = -1
     @Volatile internal var stepsNow = 0
+    internal var runPromptRaw: String? = null       // the prompt as typed before keyword expansion (metadata prompt_raw)
     /** 界面上步数滑块的实时值（API 极简模式读它，而不是滞后的 prefs） */
     @Volatile internal var stepsUi = 8
     /** 界面当前的尺寸（自定义滑块的实时值；API 极简模式用） */
@@ -131,6 +136,7 @@ class MainActivity : Activity() {
     internal var graphImageNode = 0                     // the Start image node a picked picture goes to
     internal var yueLenBtn: View? = null                // YuE2: the song's length (a label and its chips)
     internal fun yueSeconds() = prefs.getInt("yue_seconds", 0)   // 0: as long as the song the model writes
+    internal fun yueSteps() = prefs.getInt("yue_steps", 32)
     internal val songs = Songs()
     // 翻译：提示词框引用 + 翻译前的原文（“恢复原文”用）
     internal var promptEtRef: android.widget.EditText? = null
@@ -282,19 +288,40 @@ class MainActivity : Activity() {
         val box = startThumbs ?: return; box.removeAllViews()
         val files = if (loraModel == "yue" || loraModel == "moss") emptyList() else imgRefs()
         val hh = if (files.size <= 1) px(280) else px(150)      // a single start picture is looked at, references are a row
-        val klein = loraModel.startsWith("klein")
+        val klein = editMode()
         for (f in files) thumbOf(f, hh)?.let { b ->
             val iv = ImageView(this).apply { setImageBitmap(b); adjustViewBounds = true; maxHeight = hh; maxWidth = if (files.size <= 1) px(520) else px(160) }
-            if (!klein) { iv.setPadding(0, 0, px(8), 0); box.addView(iv); return@let }
-            // Klein: each reference has its own ✕, so one can go without picking the others again
+            peekOnHold(iv, f)
+            // ✂ on each: cut it with the finger
+            fun badge(t: String, what: String, on: () -> Unit) = TextView(this).apply { text = t; textSize = 15f; setTextColor(android.graphics.Color.WHITE); gravity = Gravity.CENTER
+                background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0xB0000000.toInt()) }
+                contentDescription = what; setOnClickListener { if (!running) on() } }
+            val cut = badge("✂", tr(R.string.crop_this)) { cropDialog(f) }
+            // each picture has its own ✕ (Klein: one reference can go without picking the others again; img2img: back to text to image)
             val x = TextView(this).apply { text = "✕"; textSize = 15f; setTextColor(android.graphics.Color.WHITE); gravity = Gravity.CENTER
                 background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0xB0000000.toInt()) }
-                contentDescription = tr(R.string.remove_this_reference)
-                setOnClickListener { if (!running) { removeRef(f); route() } } }
+                contentDescription = tr(if (klein) R.string.remove_this_reference else R.string.start_image_remove)
+                setOnClickListener { if (!running) { if (klein) removeRef(f) else { imgRefs().forEach { it.delete() }; imgMask().delete() }; route() } } }
             box.addView(android.widget.FrameLayout(this).apply { setPadding(0, 0, px(8), 0); addView(iv)
-                addView(x, android.widget.FrameLayout.LayoutParams(px(30), px(30), Gravity.TOP or Gravity.END).apply { setMargins(px(4), px(4), px(4), px(4)) }) })
+                addView(x, android.widget.FrameLayout.LayoutParams(px(30), px(30), Gravity.TOP or Gravity.END).apply { setMargins(px(4), px(4), px(4), px(4)) })
+                addView(cut, android.widget.FrameLayout.LayoutParams(px(30), px(30), Gravity.TOP or Gravity.START).apply { setMargins(px(4), px(4), px(4), px(4)) }) })
         }
         box.visibility = if (box.childCount > 0) View.VISIBLE else View.GONE
+    }
+    /** a start or reference picture held down shows big in the middle of the screen, and goes when let go */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun peekOnHold(v: View, f: File) {
+        var pop: android.widget.PopupWindow? = null
+        v.setOnTouchListener { _, e -> when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { val dm = resources.displayMetrics
+                val big = thumbOf(f, (dm.heightPixels * 0.8).toInt()) ?: return@setOnTouchListener false
+                val iv = ImageView(this).apply { setImageBitmap(big); adjustViewBounds = true; maxWidth = (dm.widthPixels * 0.94).toInt(); maxHeight = (dm.heightPixels * 0.8).toInt() }
+                pop = android.widget.PopupWindow(android.widget.FrameLayout(this).apply { setBackgroundColor(0xCC000000.toInt())
+                    addView(iv, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)) },
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, false).apply { showAtLocation(v, Gravity.CENTER, 0, 0) }
+                v.parent?.requestDisallowInterceptTouchEvent(true); true }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { pop?.dismiss(); pop = null; true }
+            else -> true } }
     }
     /** Klein's three reference slots in order: imgStart first, then the two after it */
     /** Pictures picked with their albums in view and no permission asked: the system photo picker (Android 13 and later), else the
@@ -342,11 +369,19 @@ class MainActivity : Activity() {
     /** Klein's reference pictures: the start image and up to two more (a multiple pick) */
     internal fun imgRefs() = listOf(imgStart(), File(cacheDir, "img_ref2.img"), File(cacheDir, "img_ref3.img")).filter { it.isFile }
     /** the start picture's button: img2img's start for Krea 2 / Anima, the reference to edit for FLUX.2 Klein (KleinGen.Ref) */
-    internal fun startLabel(): String = if (loraModel.startsWith("klein"))
-        imgRefs().size.let { n -> when { n == 0 -> tr(R.string.reference_pictures_edit_none_up_to)
-            n < 3 -> tr(R.string.reference_pictures_add_d).format(n); else -> tr(R.string.reference_pictures_edit_d).format(n) } }
-        else if (imgStart().isFile) tr(R.string.start_image_set)
-        else tr(R.string.start_image_none_text_to_image)
+    /** whether [model] (Krea 2, Klein) takes its start pictures as references to edit (up to 3) or one start picture for img2img;
+     *  chosen with the chip under the start image. Klein edits by default; Krea 2 edits only with its edit files installed */
+    internal fun canEdit(model: String) = model.startsWith("klein") || (KREA_EDIT && model == "krea" && KreaEdit.present(models.root))
+    internal fun editMode(model: String = loraModel) = canEdit(model) && prefs.getString("start_mode_$model", if (model.startsWith("klein")) "edit" else "img2img") == "edit"
+    internal var startModeRow: View? = null
+    internal var keepRow: View? = null     // Klein editing: the result whole, or only what changed put onto the reference
+    // the button says what a tap does (add, change), not what is there: "none" on a button that turned img2img on read backwards.
+    // A picture goes with the ✕ on its thumbnail
+    internal fun startLabel(): String = if (editMode())
+        imgRefs().size.let { n -> when { n == 0 -> tr(R.string.reference_add_none)
+            n < 3 -> tr(R.string.reference_add_more).format(n); else -> tr(R.string.reference_pictures_edit_d).format(n) } }
+        else if (imgStart().isFile) tr(R.string.start_image_change)
+        else tr(R.string.start_image_add)
     internal fun denoisePct() = prefs.getInt("denoise", 60)
     internal var maskBtn: Button? = null                // inpaint: the mask painted on the start picture
     internal var fitBtn: View? = null                   // cut the picture to the frame, or fit it in and draw the rest (outpaint)
@@ -435,13 +470,13 @@ class MainActivity : Activity() {
         if (savedInstanceState == null) Hooks.onStart?.invoke(this)
     }
 
-    internal fun route() = when {
+    internal fun route() = run { animaVer = runCatching { models.ver("anima") }.getOrDefault("1.1") }.let { when {
         !prefs.contains("lang") -> language()
         !prefs.getBoolean("agreed_terms_2", false) -> gate()
         chip == null -> unsupported()
         !models.ready(chip!!) && !prefs.getBoolean("setup_later", false) -> setup()
         else -> main()
-    }
+    } }
 
     // ---------------------------------------------------------------- small view helpers
     // the dark or the light set (Look), read each time a view is made: a switch recreates the activity
@@ -645,7 +680,7 @@ class MainActivity : Activity() {
         onBack = null; graph = null; sizeW = prefs.getInt("size_w", 0); sizeH = prefs.getInt("size_h", 0)
         // no model on this phone yet (downloading was put off): the whole screen anyway, to look around, with a panel at the top that
         // says so and leads to the downloads; drawing says the same
-        val noModels = !uiPreview && models.installed(chip!!).none { it.isModel }
+        val noModels = !uiPreview && !hasAnyModel()
         val noModelPanel = if (!noModels) null else card(
             note(tr(R.string.no_model_on_this_phone_yet)),
             primary(tr(R.string.download_models)) { setup() })
@@ -672,9 +707,6 @@ class MainActivity : Activity() {
         val lenTv = note("", 12f)
 
         var limit = 123
-        val cfg = runCatching { File(models.bundle, "krea.txt").readText().trim().split(" ").filter { it.isNotEmpty() }.map { it.toInt() } }.getOrNull()
-        val suffix = runCatching { org.json.JSONObject(File(models.root, "krea/template.json").readText()).getJSONArray("suffix").length() }.getOrDefault(5)
-        fun limitFor(w: Int, h: Int) = if (cfg == null) 123 else KreaGen.textRows(cfg[2], (cfg[0] / 16) * (cfg[1] / 16), w, h) - suffix
         val counter = java.util.concurrent.Executors.newSingleThreadExecutor()
         var tok: QwenTok? = null
         fun count() { val text = promptEt.text.toString()
@@ -694,6 +726,12 @@ class MainActivity : Activity() {
             override fun afterTextChanged(e: android.text.Editable?) { count() }
             override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
             override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {} })
+        // 注入关键词在输入框里用生成按钮的强调色标出来（模板变化后也重画）
+        promptEt.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(e: android.text.Editable?) { highlightPromptKeywords(promptEt) }
+            override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
+            override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {} })
+        highlightPromptKeywords(promptEt)
         count()
         // 4..16; SDXL 4..30 (its base model is not a turbo model and wants about 25); advanced mode 4..50 (a fine-tune that is
         // not a turbo model wants about 30). The slider's max is set again as the model changes
@@ -836,13 +874,7 @@ class MainActivity : Activity() {
             val sizeText = if (modelId == "yue") tr(R.string.a_song_style_above_lyrics_below)
                 else "$w×$h"
             if (sizeTv.text.toString() != sizeText) sizeTv.text = sizeText   // 不变就不重排
-            limit = when (modelId) {   // the prompt's length limit, in characters
-                "anima" -> AnimaGen.CTX - 12
-                "yue" -> 3000
-                "moss", "klein", "klein9", "zimage" -> 500
-                "sdxl" -> 300
-                else -> limitFor(w, h)       // Krea 2: what the picture's tokens leave
-            }
+            limit = promptLimitFor(modelId, w, h)   // the prompt counter's colour threshold (no hard limit)
             count()
             lyricsBox.visibility = if (modelId == "yue") View.VISIBLE else View.GONE
             songTitleBox.visibility = lyricsBox.visibility
@@ -981,7 +1013,7 @@ class MainActivity : Activity() {
             if (noModels) { status(tr(R.string.no_model_on_this_phone_yet_2)); return@primary }
             if (!usable(model)) { status(tr(R.string.no_model_to_draw_with_bring)); return@primary }       // VAE and encoders only, and no fine-tune
             val styleRaw = promptEt.text.toString().trim(); val lyrics = lyricsEt.text.toString().trim()
-            val style = styleRaw
+            val style = expandPromptFor(model.id, styleRaw)
             // YuE2 reads one text: the style, then the lyrics from their first [section] (Yue.split); lyrics without one get [Verse].
             // No lyrics: a song with no words, given as a section holding a comma (what people typed to get one; it runs, and makeSong
             // caps such a song at 2 minutes since the model rarely ends it)
@@ -991,12 +1023,12 @@ class MainActivity : Activity() {
             Safety.refuse(prompt, modelId, showsAdult())?.let { Logs.add("prompt refused by the filter (adult on)"); status(it); return@primary }
             if (model.id !in setOf("krea", "anima", "moss", "klein", "klein9", "zimage", "sdxl", "yue")) { status(tr(R.string.is_not_runnable_in_this, model.name)); return@primary }
             val ratioName = if (ratioAt() in RATIOS.indices) RATIOS[ratioAt()].first else "custom"
-            prefs.edit().putString(promptKey(model.id), style).putString("lyrics", lyrics).putInt("steps", steps()).putString("ratio_name", ratioName).putString("model", model.id).apply()
+            prefs.edit().putString(promptKey(model.id), styleRaw).putString("lyrics", lyrics).putInt("steps", steps()).putString("ratio_name", ratioName).putString("model", model.id).apply()
             prefs.edit().putInt(stepsKey(model.id), steps()).apply(); saveSizeMem(model.id, ratioName, sizeW, sizeH)
             val (w, h) = curSize(model.id, ratioAt())
             if (model.id == "anima" && !AnimaGen.accepts(File(models.root, "anima_bundle"), w, h)) { status(tr(R.string.ratio_not_available, model.name)); return@primary }
             val seed0 = seedEt.text.toString().toLongOrNull()
-            generate(List(count) { Job(prompt, steps(), seed0?.plus(it), w, h, model.id, loraList(model.id)) })
+            generate(List(count) { Job(prompt, steps(), seed0?.plus(it), w, h, model.id, loraList(model.id), raw = styleRaw) })
         }
         saveBtn = button(tr(R.string.save)) { saveShown() }
         saveAllBtn = button("") { saveAll() }.apply { visibility = View.GONE }
@@ -1019,11 +1051,18 @@ class MainActivity : Activity() {
         imgStartBtn = button(startLabel()) {
             if (running) return@button
             // Klein: the button adds references until there are three (each one goes with its own ✕); img2img: one start picture, a tap clears it
-            if (loraModel.startsWith("klein") && imgRefs().size >= 3) { status(tr(R.string.up_to_3_references_remove_one)); return@button }
-            if (!loraModel.startsWith("klein") && imgStart().isFile) { imgRefs().forEach { it.delete() }; imgMask().delete(); route() }
-            else pickPictures(if (loraModel.startsWith("klein")) refSlots().count { !it.isFile } else 1, PICK_IMG_START)
+            if (editMode() && imgRefs().size >= 3) { status(tr(R.string.up_to_3_references_remove_one)); return@button }
+            pickPictures(if (editMode()) refSlots().count { !it.isFile } else 1, PICK_IMG_START)
         }
+        // Krea 2 and Klein: the start pictures as img2img's one picture or as references to edit; going back to img2img keeps the first
+        startModeRow = chips(listOf("img2img", tr(R.string.start_mode_edit)), if (editMode()) 1 else 0, quiet = true) {
+            if (running) return@chips
+            prefs.edit().putString("start_mode_$loraModel", if (it == 1) "edit" else "img2img").apply()
+            if (it == 0) { File(cacheDir, "img_ref2.img").delete(); File(cacheDir, "img_ref3.img").delete() }
+            Logs.add("start mode $loraModel: ${if (it == 1) "edit" else "img2img"}"); route() }.first
         startThumbs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(4), 0, px(4)); visibility = View.GONE }
+        keepRow = chips(listOf(tr(R.string.edit_whole), tr(R.string.edit_changed_only)), if (prefs.getBoolean("edit_keep", false)) 1 else 0, quiet = true) {
+            if (!running) { prefs.edit().putBoolean("edit_keep", it == 1).apply(); Logs.add("edit keep ${it == 1}") } }.first
         maskBtn = button(if (imgMask().isFile) tr(R.string.mask_painted)
                          else tr(R.string.mask_none_the_whole_picture)) {
             if (!running) maskDialog() }
@@ -1039,7 +1078,19 @@ class MainActivity : Activity() {
         val (lenRow, _) = chips(listOf(tr(R.string.auto_2), tr(R.string.t_30_s), tr(R.string.t_1_min),
             tr(R.string.t_2_min), tr(R.string.t_3_min), tr(R.string.t_4_min)),
             lens.indexOf(yueSeconds()).coerceAtLeast(0), perRow = 3) { prefs.edit().putInt("yue_seconds", lens[it]).apply() }
-        yueLenBtn = column(note(tr(R.string.length_of_an_instrumental_a_song)), lenRow).apply { visibility = if (loraModel == "yue") View.VISIBLE else View.GONE }
+        // YuE2: the sound's flow-matching steps (yue-synth's own default is 32; fewer is faster, the sound may be rougher)
+        // a slider 4..32 (any count, not only the four presets it had), the count shown beside the title
+        val ystepTv = note("", 13f)
+        fun ystepLabel(n: Int) { ystepTv.text = tr(R.string.yue_steps_title) + "  ·  $n" }
+        val stepRow = SeekBar(this).apply { max = 32 - 4; progress = (yueSteps() - 4).coerceIn(0, max)
+            progressTintList = android.content.res.ColorStateList.valueOf(ACCENT); thumbTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(b: SeekBar?, v: Int, u: Boolean) { ystepLabel(v + 4); if (u) prefs.edit().putInt("yue_steps", v + 4).apply() }
+                override fun onStartTrackingTouch(b: SeekBar?) {}
+                override fun onStopTrackingTouch(b: SeekBar?) {} }) }
+        ystepLabel(stepRow.progress + 4)
+        yueLenBtn = column(note(tr(R.string.length_of_an_instrumental_a_song)), lenRow, ystepTv, stepRow).apply { visibility = if (loraModel == "yue") View.VISIBLE else View.GONE }
+        loraLabel()   // 所有按钮都建好后刷新一次（缩略图 / 编辑模式 chip / 可见性）
         // Anima keeps as many of its parts loaded as the phone has memory for: the line says how much there is, and a tap
         // asks the system to drop other apps' background processes
         memTv = note("", 12f).apply { setOnClickListener { freeMemory() } }; showMemory()
@@ -1059,7 +1110,7 @@ class MainActivity : Activity() {
         val reuse = button(tr(R.string.use_as_start)) {
             val f = lastFile ?: return@button
             if (runCatching { f.copyTo(imgStart(), overwrite = true); File(cacheDir, "img_ref2.img").delete(); File(cacheDir, "img_ref3.img").delete(); imgMask().delete() }.isSuccess) {
-                loraLabel(); status(if (loraModel.startsWith("klein")) tr(R.string.this_picture_is_the_reference_now)
+                loraLabel(); status(if (editMode()) tr(R.string.this_picture_is_the_reference_now)
                                 else tr(R.string.this_picture_is_the_start_image)) }
         }
         extraBtns = listOf(saveBtn, share, up, reuse); extraBtns.forEach { it.isEnabled = false }
@@ -1083,15 +1134,24 @@ class MainActivity : Activity() {
         nextKind = "main"
         val topLine = line(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 addView(ImageView(this@MainActivity).apply { setImageDrawable(packageManager.getApplicationIcon(packageName)) }, LinearLayout.LayoutParams(px(30), px(30)).apply { marginEnd = px(8) })
-                val title = text("Kroma", 22f, true); addView(title)
+                val title = text("Metheus-Qing", 18f, true).apply { maxLines = 1; ellipsize = null }; addView(title)
                 if (Advanced.on) Advanced.Badge(this@MainActivity).let { b ->
                     addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         marginStart = px(6); gravity = Gravity.BOTTOM
                         bottomMargin = (title.paint.fontMetrics.descent + title.paddingBottom - b.plateBelow()).toInt().coerceAtLeast(0)
                     })
                 } },
-            smallTop(tr(R.string.history_title)) { historyDialog() },
-            smallTop(tr(R.string.settings)) { settings() })
+            smallTop(tr(R.string.history_title), { historyDialog() }).apply { setTextSize(10f) },
+            smallTop("⚙", { settings() }))
+        // 模板行与提示词框贴得近一点：同一列里，间距 4
+        val promptArea = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(promptTplRow(promptEt), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(FrameLayout(this@MainActivity).apply {
+                addView(field(promptEt).apply { setPadding(paddingLeft, paddingTop, paddingRight, px(34)) })
+                addView(lenTv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.BOTTOM).apply { leftMargin = px(14); bottomMargin = px(10) })
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(4) })
+        }
         if (nodeScreen) {
             show(column(*listOfNotNull(topLine, noModelPanel,
                 graphCard(installed.first { it.id == modelId }.id, promptEt.text.toString()), slimGo(), extendedDrawer()
@@ -1099,12 +1159,10 @@ class MainActivity : Activity() {
         } else {
             show(column(*listOfNotNull(topLine, noModelPanel,
                 // v10 布局（回退 UI）：模型 + 提示词 + 翻译 + 负面
-                card(*listOfNotNull(modelRow, songTitleBox, FrameLayout(this).apply {
-                    addView(field(promptEt).apply { setPadding(paddingLeft, paddingTop, paddingRight, px(34)) })
-                    addView(lenTv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.BOTTOM).apply { leftMargin = px(14); bottomMargin = px(10) })
-                }, lyricsBox, translationCard(), negBox).toTypedArray()),
+                card(*listOfNotNull(modelRow, songTitleBox, promptArea, lyricsBox, translationCard(), negBox).toTypedArray()),
                 // 参数（单列，v10 原样）
-                card(stepsTv, stepsSb, line(field(seedEt), seedBtn), countRow, fromPicture, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, loraBtn!!, imgStartBtn!!, startThumbs!!, denoiseBtn!!, maskBtn!!, fitBtn!!, yueLenBtn!!),
+                card(stepsTv, stepsSb, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, loraBtn!!, startModeRow!!, imgStartBtn!!, startThumbs!!, keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!,
+                    line(field(seedEt), seedBtn), countRow, fromPicture, yueLenBtn!!),
                 // 生成按钮在底部固定栏
                 memTv, statusTv, tempTv, bar, songBox, grid, img, lockTv, askTv, reportTv!!, pager, saveRow, upRow, saveAllBtn,
                 extendedDrawer().takeIf { Advanced.on }
@@ -1171,14 +1229,16 @@ class MainActivity : Activity() {
         val bat = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
         return listOfNotNull(npu?.let { "NPU %.0f°C".format(it) }, if (bat >= 0) tr(R.string.battery) + " %.0f°C".format(bat / 10f) else null).joinToString(" · ")
     }
-    internal fun hhmm(sec: Long) = if (sec >= 60) tr(R.string.m_s, sec / 60, sec % 60) else tr(R.string.s, sec)
+    internal fun hhmm(sec: Long) = if (sec >= 60) tr(R.string.m_s, sec / 60, "%02d".format(sec % 60)) else tr(R.string.s, sec)
+    /** "1m 05s left": one format for every language, so the progress line never grows past one line */
+    internal fun leftStr(sec: Long) = tr(R.string.yue_left).format(hhmm(sec))
     /** A finished run's time to a tenth of a second (the running lines keep whole seconds: tenths there only flicker) */
-    internal fun hhmm1(ms: Long): String { val t = (ms + 50) / 100; val sec = t / 10; val f = "%d.%d"
+    internal fun hhmm1(ms: Long): String { val t = (ms + 50) / 100; val sec = t / 10; val f = if (sec >= 60) "%02d.%d" else "%d.%d"
         return if (sec >= 60) tr(R.string.m_s, sec / 60, f.format(sec % 60, t % 10)) else tr(R.string.s, f.format(sec, t % 10)) }
 
     /** One picture to make. seed null = a random one. */
     data class Job(val prompt: String, val steps: Int, val seed: Long?, val w: Int, val h: Int, val model: String = "krea",
-                   val loras: List<Pair<String, Int>> = emptyList())
+                   val loras: List<Pair<String, Int>> = emptyList(), val raw: String? = null)
 
     internal var loraRefill: (() -> Unit)? = null
 
@@ -1211,7 +1271,7 @@ class MainActivity : Activity() {
             // Klein takes up to three references (a multiple pick): the first in imgStart, the others after it (imgRefs). Picked
             // pictures go into the free slots after the ones already there; img2img's single start picture is replaced
             val uris = data?.clipData?.let { c -> (0 until c.itemCount).map { c.getItemAt(it).uri } } ?: listOfNotNull(uri)
-            val dst = if (loraModel.startsWith("klein")) refSlots().filter { !it.isFile }
+            val dst = if (editMode()) refSlots().filter { !it.isFile }
                       else { imgMask().delete(); refSlots().onEach { it.delete() } }   // a mask belongs to the picture it was painted on
             if (uris.size > dst.size) status(tr(R.string.up_to_3_references_remove_one))
             for ((i, u) in uris.take(dst.size).withIndex()) runCatching { contentResolver.openInputStream(u)?.use { inp -> dst[i].outputStream().use { o -> inp.copyTo(o) } }; upright(dst[i]) }
@@ -1275,6 +1335,8 @@ class MainActivity : Activity() {
         const val REPO_URL = "https://github.com/Pixfanthav/Kroma"     // the public source repository
         // Krea 2 Community License 3.1(b): a distributed model's name starts with "Krea". One name per chip:
         // each chip's set is its own compiled model.
-        fun modelName(c: Chip, id: String = "krea", fmt: String = "fp16") = (ModelKind.of(id) ?: ModelKind.KREA).full + " (for ${c.npu} NPU, $fmt)"
+        /** the built-in Anima's version, shown in its name (people training LoRAs need to know it) */
+        @Volatile var animaVer = "1.1"
+        fun modelName(c: Chip, id: String = "krea", fmt: String = "fp16") = (ModelKind.of(id) ?: ModelKind.KREA).full + (if (id == "anima") " $animaVer" else "") + " (for ${c.npu} NPU, $fmt)"
     }
 }

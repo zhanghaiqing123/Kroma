@@ -102,13 +102,21 @@ private fun MainActivity.setMossEulerNormal() {
 internal fun MainActivity.strengthText(pct: Int) = strengthOf(pct)
 
 internal fun MainActivity.loraLabel() { val v = loraList(loraModel)
-    loraBtn?.visibility = if (loraModel == "yue") View.GONE else View.VISIBLE      // YuE2 comes as it is: no LoRAs, no fine-tunes
+    // YuE2 comes as it is: no LoRAs, no fine-tunes. Z-Image: no img2img
+    val plain = loraModel == "yue" || loraModel == "zimage"
+    loraBtn?.visibility = if (loraModel == "yue") View.GONE else View.VISIBLE   // Z-Image: LoRAs yes, a start picture no
     yueLenBtn?.visibility = if (loraModel == "yue") View.VISIBLE else View.GONE
-    imgStartBtn?.visibility = if (loraModel != "yue" && loraModel != "moss") View.VISIBLE else View.GONE
+    imgStartBtn?.visibility = if (!plain && loraModel != "moss") View.VISIBLE else View.GONE
     // Klein takes the start image as its reference (editing), not as img2img: no strength or mask for it
     imgStartBtn?.text = startLabel(); startThumbsRefresh()
-    denoiseBtn?.visibility = if (loraModel != "yue" && loraModel != "moss" && !loraModel.startsWith("klein") && imgStart().isFile) View.VISIBLE else View.GONE
-    maskBtn?.visibility = denoiseBtn?.visibility ?: View.GONE; fitBtn?.visibility = denoiseBtn?.visibility ?: View.GONE
+    startModeRow?.visibility = if (canEdit(loraModel)) View.VISIBLE else View.GONE
+    val kleinEdit = loraModel.startsWith("klein") && editMode() && imgStart().isFile
+    // a painted mask says where the edit may change the first picture: the automatic "changed part only" is not needed then
+    keepRow?.visibility = if (kleinEdit && !imgMask().isFile) View.VISIBLE else View.GONE
+    denoiseBtn?.visibility = if (!plain && loraModel != "moss" && !editMode() && imgStart().isFile) View.VISIBLE else View.GONE
+    // Klein's img2img has the strength only (no mask, no outpaint yet)
+    maskBtn?.visibility = if (loraModel.startsWith("klein")) (if (kleinEdit) View.VISIBLE else View.GONE) else denoiseBtn?.visibility ?: View.GONE
+    fitBtn?.visibility = if (loraModel.startsWith("klein")) View.GONE else maskBtn?.visibility ?: View.GONE
     loraBtn?.text = when {
         v.isEmpty() -> tr(R.string.lora_off)
         v.size == 1 -> tr(R.string.lora_on, v[0].first, strengthText(v[0].second))
@@ -567,7 +575,8 @@ internal fun MainActivity.pickFormat(src: String, then: () -> Unit) {
         tr(R.string.int8_half_the_size_faster),
         tr(R.string.q8_half_the_size),
         tr(R.string.q4_a_quarter_lower_quality))
-    val labels = fmts.map { labels0[all.indexOf(it)] }.toTypedArray()
+    // from a file under 8 bits INT8 is not half the size (about twice the file): it is offered for speed, said so
+    val labels = fmts.map { if (it == "i8" && ModelSrc.lowBit(src)) tr(R.string.int8_from_low_bit) else labels0[all.indexOf(it)] }.toTypedArray()
     val title = tr(R.string.convert_to) + if (src.isEmpty()) "" else "  ·  " + tr(R.string.source_s).format(ModelSrc.label(src))
     AlertDialog.Builder(this).setTitle(title)
         .setSingleChoiceItems(labels, fmts.indexOf(Advanced.convertFormat).coerceAtLeast(0)) { d, i ->
@@ -649,6 +658,7 @@ internal fun MainActivity.importLora(name: String, page: String? = null, words: 
             "sdxl" -> LoraImport.convertSdxl(tmp, out)
             "anima" -> LoraImport.convertAnima(tmp, out)
             "moss" -> LoraImport.convertMoss(tmp, out)
+            "zimage" -> LoraImport.convertZImage(tmp, out)
             "klein", "klein9" -> LoraImport.convertKlein(tmp, out)
             else -> LoraImport.convert(tmp, out)   // Krea 2
         }.also { converting = false; progThread?.join(400); progress?.invoke(tr(R.string.lora_converting_pct, 100)) }
@@ -682,7 +692,7 @@ internal fun MainActivity.importLora(name: String, page: String? = null, words: 
 }
 
 /** the models with fine-tunes to find online, the installed ones */
-private fun MainActivity.browseKinds() = listOf("anima", "krea", "moss", "klein", "klein9", "sdxl").map { it to ModelKind.family(it) }.filter { k -> models.installed(chip!!).any { it.id == k.first } || (k.first == "moss" && MossGen.present(models.root)) || (k.first == "klein" && KleinGen.present(models.root)) || (k.first == "klein9" && KleinGen.present(models.root, "klein9_bundle")) }
+private fun MainActivity.browseKinds() = listOf("anima", "krea", "moss", "klein", "klein9", "zimage", "sdxl").map { it to ModelKind.family(it) }.filter { k -> models.installed(chip!!).any { it.id == k.first } || (k.first == "moss" && MossGen.present(models.root)) || (k.first == "klein" && KleinGen.present(models.root)) || (k.first == "klein9" && KleinGen.present(models.root, "klein9_bundle")) || (k.first == "zimage" && ZImageGen.present(models.root) && ZImageGen.chipOk(chip)) }
 
 /**
  * LoRAs for the model on screen from Civitai's public listing: a search box, three sort orders, and a tap to download

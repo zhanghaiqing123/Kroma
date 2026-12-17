@@ -198,7 +198,9 @@ internal fun MainActivity.runGraph() {
     if (p.model == "anima" && !AnimaGen.accepts(File(models.root, "anima_bundle"), p.w, p.h)) {
         val n = AnimaGen.budget(File(models.root, "anima_bundle"))
         status(tr(R.string.anima_size_rule, n)); return }
-    Safety.refuse(p.prompt, p.model, showsAdult())?.let { Logs.add("prompt refused by the filter"); status(it); return }
+    // 所有生图入口共用同一个关键词展开函数；不设长度上限
+    val expanded = expandPromptFor(p.model, p.prompt)
+    Safety.refuse(expanded, p.model, showsAdult())?.let { Logs.add("prompt refused by the filter"); status(it); return }
     val tuned = p.model in setOf("anima", "krea", "moss", "klein", "klein9", "sdxl")
     if (tuned) Advanced.setCustom(p.model, p.custom.takeIf { c -> Custom.list(models.root, p.model).any { it.name == c } } ?: "")
     if (tuned) { Advanced.kind = p.model; Advanced.sampler = p.sampler; Advanced.scheduler = p.scheduler; Advanced.cfg = p.cfg.toFloat(); Advanced.shift = p.shift.toFloat(); Advanced.negative = p.negative }
@@ -209,5 +211,5 @@ internal fun MainActivity.runGraph() {
     setLoraList(p.model, p.loras)
     afterRun = if (p.upscale) ({ upscale() }) else null
     Logs.add("graph run: ${p.model} ${p.w}x${p.h} ${p.steps} steps, ${p.sampler}/${p.scheduler}, cfg ${p.cfg}, lora ${if (p.loras.isEmpty()) "none" else p.loras.joinToString(", ") { "${it.first} ${it.second}" }}, upscale ${p.upscale}")
-    generate(List(p.count) { Job(p.prompt, p.steps, p.seed?.plus(it), p.w, p.h, p.model, p.loras) })
+    generate(List(p.count) { Job(expanded, p.steps, p.seed?.plus(it), p.w, p.h, p.model, p.loras, raw = p.prompt) })
 }

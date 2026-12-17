@@ -46,7 +46,7 @@ import dev.kroma.open.MainActivity.Companion.modelName
 internal fun MainActivity.language() {
     fun pick(code: String) { Lang.set(this, code); Logs.add("language ${code.ifEmpty { "system" }}"); route() }
     show(column(
-        text("Kroma", 26f, true),
+        text("Metheus-Qing", 26f, true),
         note("Language · 언어 · 语言 · 語言 · 言語 · Язык · Idioma · Sprache · Langue"),
         button("English") { pick("en") },
         button("한국어") { pick("ko") },
@@ -67,13 +67,13 @@ internal fun MainActivity.gate() {
     }.apply { isEnabled = false }
     agree.setOnCheckedChangeListener { _, c -> go.isEnabled = c }
     show(column(
-        text("Kroma", 26f, true),
+        text("Metheus-Qing", 26f, true),
         note(tr(R.string.krea_2_turbo_unquantized_fp16)),
         card(text(tr(R.string.before_you_start), 17f, true),
         // the terms are shown in English in every language (nobody here can vouch for a legal translation), and say so
         note(tr(R.string.terms_english_only)).apply { if (text.isEmpty()) visibility = View.GONE },
         text("• The models are converted to run on this phone. Each keeps its own license (the full texts are under the button below), " +
-                "none is an official product of its maker or endorsed by it, and the app and the models come with no warranty: neither their makers nor Kroma's authors are " +
+                "none is an official product of its maker or endorsed by it, and the app and the models come with no warranty: neither their makers nor Metheus-Qing's authors are " +
                 "liable for any damage from using them, to the fullest extent the law allows:\n" +
                 "   – Krea 2 (Krea.ai): Krea 2 Community License Agreement and Krea's Acceptable Use Policy.\n" +
                 "   – Non-commercial use only: Anima (CircleStone Labs, CircleStone Non-Commercial License; built on NVIDIA Cosmos, NVIDIA Open Model License), FLUX.2 [klein] 9B (Black Forest Labs, " +
@@ -123,7 +123,7 @@ internal fun MainActivity.notices() {
 }
 
 internal fun MainActivity.unsupported() = show(column(*listOfNotNull(
-    text("Kroma", 26f, true),
+    text("Metheus-Qing", 26f, true),
     text(tr(R.string.this_phone_s_chip_is, Build.SOC_MODEL)),
     // the cut-down v73 chips: why, and that the log is what can change it (it carries the NPU's VTCM and its HMX self-test)
     Chip.cut()?.let { n -> note(tr(R.string.s_has_a_hexagon_npu_but).format(n)) },
@@ -226,6 +226,16 @@ internal fun MainActivity.setup() {
                 models.setFmt(p.id, fs[i]); Logs.add("weight format chosen ${p.id}: ${fs[i]}"); d.dismiss(); relist() }.show()
         }
     }
+    /* the built-in model's version (Anima Turbo 1.1 as shipped, or 1.0 / 1.2 from the manifest): a LoRA trained on one may suit another */
+    fun versionRow(p: Models.Pack): View = text(tr(R.string.model_version) + models.ver(p.id) + "  ▾", 13f).apply {
+        setTextColor(ACCENT); setPadding(px(6), px(8), px(2), px(8))
+        setOnClickListener {
+            if (running) return@setOnClickListener
+            val vs = models.versions(p.id)
+            AlertDialog.Builder(this@setup).setSingleChoiceItems(vs.mapIndexed { i, v -> if (i == 0) "$v (${tr(R.string.recommended)})" else v }.toTypedArray(), vs.indexOf(models.ver(p.id))) { d, i ->
+                models.setVer(p.id, vs[i]); Logs.add("model version chosen ${p.id}: ${vs[i]}"); d.dismiss(); relist() }.show()
+        }
+    }
     /* the text encoder's own format: FP16 as made (the default) or Q8, apart from the image model's (Models.teFmt) */
     fun teFormatRow(p: Models.Pack): View = text(tr(R.string.encoder) + fmtName(models.teFmt(p.id)) + "  ▾", 13f).apply {
         setTextColor(ACCENT); setPadding(px(6), px(8), px(2), px(8))
@@ -255,6 +265,7 @@ internal fun MainActivity.setup() {
                 val onPhone = files.isNotEmpty() && models.missing(files).size < files.size      // all of it or part of it
                 val detail = breakdown(p.groups, files)
                 if (isModel && models.allFilesOf(p.id, c).any { models.isBase(it) }) detail.addView(baseToggle(p))
+                if (isModel && models.versions(p.id).size > 1) detail.addView(versionRow(p))
                 if (isModel && models.formats(p.id).size > 1) detail.addView(formatRow(p))
                 if (isModel && models.teFormats(p.id).size > 1) detail.addView(teFormatRow(p))
                 picks.addView(foldable(cb, state(need == 0L) + gb(files.sumOf { it.size }), detail, if (onPhone) deleteLink(p) else null))
@@ -339,7 +350,6 @@ internal fun MainActivity.setup() {
         text(tr(R.string.models), 24f, true),
         note(c.title + if (c.isTested) "" else tr(R.string.beta), 14f),
         // 8s Gen 3: every model it is offered is a trial on the int8-only path; Anima is the one known to fit its VTCM
-        *(if (c.soc == "SM8635") arrayOf(note(tr(R.string.trial_anima_first))) else emptyArray()),
         note(tr(R.string.kroma_downloads_the_unquantized_fp16)),
         note(tr(R.string.tap_the_arrow_for_options)),
         card(picks, sumTv),

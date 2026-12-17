@@ -15,7 +15,7 @@
         android:allowBackup="false"
         android:largeHeap="true"
         android:extractNativeLibs="true"
-        android:label="Kroma"
+        android:label="Metheus-Qing"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/Kroma">

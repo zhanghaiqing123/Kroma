@@ -244,6 +244,22 @@ internal fun MainActivity.settings() {
         setSpan(android.text.style.RelativeSizeSpan(0.8f), at, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         setSpan(android.text.style.ForegroundColorSpan(MUTED), at, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
+    // 局域网开放：同一 Wi-Fi 下别的设备也能连这台手机的 8081（默认只本机）
+    val lanSw = toggle(tr(R.string.api_lan), prefs.getBoolean("api_lan", false)) { want ->
+        if (want && !prefs.getBoolean("api_lan_warned", false)) {
+            prefs.edit().putBoolean("api_lan_warned", true).apply()
+            android.app.AlertDialog.Builder(this).setMessage(tr(R.string.api_lan_warn))
+                .setPositiveButton(tr(R.string.turn_it_on)) { _, _ ->
+                    prefs.edit().putBoolean("api_lan", true).apply(); ApiServer.stop(); ApiServer.start(this); status(tr(R.string.api_lan_on)) }
+                .setNegativeButton(tr(R.string.cancel), null).show()
+            return@toggle false
+        }
+        prefs.edit().putBoolean("api_lan", want).apply()
+        ApiServer.stop(); ApiServer.start(this)
+        status(if (want) tr(R.string.api_lan_on) else tr(R.string.api_lan_off))
+        want
+    }
+    val lanRow = column(note(tr(R.string.api_lan_hint)), lanSw.view).apply { setPadding(0, px(8), 0, 0) }
     // 1x1 overlay: keeps the process from being frozen in the background (the local API and a running generation)
     val overlay = toggle(tr(R.string.api_overlay), prefs.getBoolean("api_overlay", false)) { want ->
         prefs.edit().putBoolean("api_overlay", want).apply()
@@ -335,12 +351,13 @@ internal fun MainActivity.settings() {
         button(tr(R.string.dl_source)) { downloadSourceDialog() },
         button(tr(R.string.api_port)) { apiPortDialog() },
         note(tr(R.string.api_port_hint)),
+        lanRow,
         overlay.view,
         button(tr(R.string.send_the_log)) { bugReport() }).toTypedArray())
     // the app's version small and grey beside the title, to quote in a report (on the same baseline as "Settings")
     val title = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
         addView(text(tr(R.string.settings), 20f, true))
-        addView(note("Kroma ${BuildConfig.VERSION_NAME}", 12f).apply { setPadding((8 * resources.displayMetrics.density).toInt(), 0, 0, 0) }) }
+        addView(note("Metheus-Qing ${BuildConfig.VERSION_NAME}", 12f).apply { setPadding((8 * resources.displayMetrics.density).toInt(), 0, 0, 0) }) }
     dlg = AlertDialog.Builder(this).setView(ScrollView(this).apply { addView(column(title, box).apply { setBackgroundColor(BG) }) }).setPositiveButton("OK", null).show()
     // the system's grey strip under the buttons in the app's own colour
     dlg?.window?.setBackgroundDrawable(round(BG, 20))
@@ -451,8 +468,8 @@ internal fun MainActivity.extendedPanel(rebuild: () -> Unit): LinearLayout {
     val parallelRefine = toggle("Refiner 并行注意力（实验）", Advanced.parallelRefine) { Advanced.parallelRefine = it; it }
     val stopBtn = toggle(tr(R.string.opt_stop_block), Advanced.stopBlock) { Advanced.stopBlock = it; it }.view
     val graphBtn = toggle(tr(R.string.opt_node_graph), Advanced.nodeGraph) { want -> if (running) Advanced.nodeGraph else { Advanced.nodeGraph = want; route(); want } }.view
-    // YuE2 makes songs with its own fixed sampling: nothing here applies to it
-    if (loraModel == "yue")
+    // YuE2 makes songs and Z-Image Turbo pictures with their own fixed sampling: nothing here applies to them
+    if (loraModel == "yue" || loraModel == "zimage")
         return column(note(tr(R.string.this_model_samples_in_its_own)),
             graphBtn, heatBtn, stopBtn, refineCache.view, parallelRefine.view)
     val ownLoop = loraModel == "klein" || loraModel == "klein9" || loraModel == "sdxl"
@@ -542,7 +559,7 @@ internal fun MainActivity.bugReport() {
     val f = Logs.report(this, models.root)
     val uri = FileProvider.getUriForFile(this, "$packageName.share", f)
     startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
-        .putExtra(Intent.EXTRA_SUBJECT, "Kroma log").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), tr(R.string.send_the_log)))
+        .putExtra(Intent.EXTRA_SUBJECT, "Metheus-Qing log").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), tr(R.string.send_the_log)))
 }
 
 /** a sampler's name on screen */
@@ -566,7 +583,10 @@ internal fun MainActivity.applyPictureMeta(text: String) {
         name.startsWith("SDXL") -> "sdxl"; name.startsWith("MOSS") -> "moss"; else -> "" } }
     val e = prefs.edit(); val got = ArrayList<String>()
     if (m.isNotEmpty()) { e.putString("model", m); got.add(m) }
-    (o.optString("prompt_original").ifEmpty { o.optString("prompt") }).takeIf { it.isNotEmpty() }?.let { e.putString("prompt", it); got.add("prompt") }
+    // the prompt as typed (prompt_raw, with its keywords) comes back: prompt holds the keyword-expanded text that was sent.
+    // Older pictures have no prompt_raw: prompt_original or prompt is used, as before.
+    o.optString("prompt_raw").ifEmpty { o.optString("prompt_original").ifEmpty { o.optString("prompt") } }
+        .takeIf { it.isNotEmpty() }?.let { e.putString("prompt", it); got.add("prompt") }
     if (o.has("steps")) { e.putInt("steps", o.optInt("steps")); got.add("steps") }
     if (o.has("width") && o.has("height")) { e.putInt("size_w", o.optInt("width")).putInt("size_h", o.optInt("height")).remove("lock_r"); got.add("${o.optInt("width")}x${o.optInt("height")}") }
     e.apply()
@@ -658,7 +678,7 @@ fun MainActivity.downloadClipModel() {
             try {
                 val c = (URL(u).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 30000; readTimeout = 120000; instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "Kroma"); if (have > 0) setRequestProperty("Range", "bytes=$have-")
+                    setRequestProperty("User-Agent", "Metheus-Qing"); if (have > 0) setRequestProperty("Range", "bytes=$have-")
                 }
                 if (c.responseCode !in 200..299) continue
                 val append = c.responseCode == 206 && have > 0

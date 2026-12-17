@@ -59,8 +59,35 @@ internal fun MainActivity.maskDialog() {
     sizeB = button("") { val i = sizes.indexOfFirst { maxOf(pic.width, pic.height) / it == mv.brush }; mv.brush = maxOf(pic.width, pic.height) / sizes[(i + 1) % sizes.size]; labels() }
     eraseB = button("") { mv.erase = !mv.erase; labels() }
     labels()
-    val box = column(note(tr(R.string.paint_over_what_to_redraw)), mv,
-        line(sizeB, eraseB, button(tr(R.string.clear)) { mv.clear() }))
+    // tap to select (PointSelect: MobileSAM when its files are in, else a colour fill); the eraser takes a selection back out
+    val hint = note(tr(R.string.paint_over_what_to_redraw))
+    var sel: PointSelect? = null; var ready = false
+    // the model reads the picture as soon as the window opens (a second or more on the CPU), so a tap is ready by the time it comes
+    PointSelect(models.root, pic).takeIf { it.usesModel }?.let { s -> s.colourOnly = prefs.getBoolean("point_colour", false); sel = s; thread { s.prepare { Logs.add(it) }; ready = true
+        runOnUiThread { if (mv.onTap != null) hint.text = tr(R.string.point_select_hint) } } }
+    lateinit var pointB: Button
+    fun pointLabel() { pointB.text = tr(R.string.point_select) + if (mv.onTap != null) " ✓" else "" }
+    pointB = button("") {
+        if (mv.onTap != null) { mv.onTap = null; hint.text = tr(R.string.paint_over_what_to_redraw); pointLabel(); return@button }
+        mv.onTap = { x, y -> if (ready) sel?.let { s -> thread { val m = s.select(x, y); runOnUiThread { mv.apply(m) } } } }
+        pointLabel()
+        if (sel == null) {
+            val s = PointSelect(models.root, pic).apply { colourOnly = prefs.getBoolean("point_colour", false) }; sel = s
+            if (s.usesModel) { hint.text = tr(R.string.point_select_reading); thread { s.prepare { Logs.add(it) }; ready = true; runOnUiThread { hint.text = tr(R.string.point_select_hint) } } }
+            else { ready = true; hint.text = tr(R.string.point_select_hint) }
+        } else hint.text = tr(if (ready) R.string.point_select_hint else R.string.point_select_reading)
+    }
+    pointLabel()
+    // with the model in, how a tap selects: the thing (MobileSAM) or the area of one colour (the fill); each is better at times
+    // named, with a line on what each picks (two bare chips said nothing); without the model, which way it picks and why
+    val colourPref = prefs.getBoolean("point_colour", false)
+    val samIn = File(models.root, "sam/encoder.onnx").isFile
+    val modeNote = note(tr(if (!samIn) R.string.point_no_sam else if (colourPref) R.string.point_how_colour else R.string.point_how_thing), 12f)
+    val modeRow = if (samIn) chips(listOf(tr(R.string.point_by_thing), tr(R.string.point_by_colour)), if (colourPref) 1 else 0, quiet = true) {
+        prefs.edit().putBoolean("point_colour", it == 1).apply(); sel?.colourOnly = it == 1
+        modeNote.text = tr(if (it == 1) R.string.point_how_colour else R.string.point_how_thing) }.first else null
+    val box = column(*listOfNotNull(hint, mv,
+        line(sizeB, eraseB, button(tr(R.string.clear)) { mv.clear() }), pointB, modeRow, modeNote).toTypedArray())
     val dlg = AlertDialog.Builder(this).setView(box)
         .setPositiveButton("OK") { _, _ ->
             val px = IntArray(mask.width * mask.height).also { mask.getPixels(it, 0, mask.width, 0, 0, mask.width, mask.height) }
@@ -69,25 +96,35 @@ internal fun MainActivity.maskDialog() {
             route() }
         .setNeutralButton(tr(R.string.no_mask)) { _, _ -> imgMask().delete(); route() }
         .setNegativeButton(tr(R.string.cancel), null).show()
+    dlg.setOnDismissListener { sel?.close() }
     dlg.window?.setBackgroundDrawable(round(CARD, 20))
     dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.apply { setTextColor(ACCENT); setTypeface(typeface, Typeface.BOLD) }
 }
 
 /** The picture size of a ratio for a model (the preset a ratio chip fills the size sliders with): sides in 64s, at least 256,
- *  the area at most the model's largest (Krea: its bundle's 4096 image tokens, 1024²; the others 2048²). Fixed: Anima (its RoPE
+ *  the area at most the model's largest ([sizeCap]). Fixed: Anima (its RoPE
  *  tables), SDXL (the width 1024, the engine's last level), YuE. */
 internal fun MainActivity.sizeOf(model: String, ratio: Int): Pair<Int, Int> {
     if (ratio !in RATIOS.indices) return (sizeW.takeIf { it > 0 } ?: 1024) to (sizeH.takeIf { it > 0 } ?: 1024)
     val (_, w0, h0) = RATIOS[ratio]
-    if (model == "zimage") return 1024 to 1024      // its one checked size
     if (!sizeScalable(model)) return w0 to h0
     return fitArea(w0, h0, sizeCap(model)).let { if (model == "sdxl") sdxlFit(it) else it }
 }
-/** The largest area a model takes (Krea: its bundle's 4096 image tokens; the others 2048x2048). */
-internal fun MainActivity.sizeCap(model: String) = when (model) { "krea" -> 1024.0 * 1024
+/** The largest area a model takes: Krea by its weights and the phone ([kreaCap]), Anima its [AnimaGen.maxTokens], Z-Image 1408x1408 with 4 MB of VTCM, the others 2048x2048. */
+internal fun MainActivity.sizeCap(model: String) = when (model) { "krea" -> kreaCap()
     "sdxl" -> 1024.0 * 1536      // its activation buffers (and 1.5 MP is past what SDXL was trained for)
     "anima" -> AnimaGen.budget(File(models.root, "anima_bundle")) * 256.0     // its blocks' token rows (16x16 pixels each)
+    "zimage" -> if (Chip.detect()?.smallVtcm == true) 1408.0 * 1408 else 2048.0 * 2048     // 4 MB of VTCM: the INT8 attention's row bound
     else -> 2048.0 * 2048 }
+/** Krea's largest area (the DSP's 3.3 GB address space and the VTCM): fp16 blocks 1536 x 1536 (2.6 GB, a LoRA still fits),
+ *  INT8 / Q8 / Q4 2048 x 2048 (2.5 GB) on a phone with more than 8 GB of RAM (1536 x 1536 with 8 GB or less: 0.8 GB more on the host),
+ *  and 1408 x 1408 with 4 MB of VTCM */
+internal fun MainActivity.kreaCap(): Double {
+    if (Chip.detect()?.smallVtcm == true) return 1408.0 * 1408
+    if (models.fmt("krea") == "f16") return 1536.0 * 1536
+    val ramMb = runCatching { android.app.ActivityManager.MemoryInfo().also { (getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it) }.totalMem shr 20 }.getOrDefault(0L)
+    return if (ramMb in 1..8800) 1536.0 * 1536 else 2048.0 * 2048
+}
 /** Sides in 64s, at least 256, scaled down together (the ratio kept) when the area is over the cap. */
 internal fun fitArea(w: Int, h: Int, cap: Double): Pair<Int, Int> {
     val s = if (w.toDouble() * h > cap) Math.sqrt(cap / (w.toDouble() * h)) else 1.0
@@ -95,7 +132,7 @@ internal fun fitArea(w: Int, h: Int, cap: Double): Pair<Int, Int> {
     return side(w) to side(h)
 }
 /** The size the screen asks for: the two size sliders where the model takes any size (free ratio, area at most the model's cap), else the ratio's. */
-internal fun MainActivity.curSize(model: String, ratio: Int): Pair<Int, Int> = if (model == "zimage") 1024 to 1024 else
+internal fun MainActivity.curSize(model: String, ratio: Int): Pair<Int, Int> =
     // 自定义比例：两个滑块各自独立，不按面积 cap 压另一个
     if (ratio >= RATIOS.size && sizeW > 0 && sizeH > 0) sizeW to sizeH
     else (if (!sizeScalable(model) || sizeW <= 0 || sizeH <= 0) sizeOf(model, ratio) else fitArea(sizeW, sizeH, sizeCap(model))).let { if (model == "sdxl") sdxlFit(it) else it }
@@ -106,12 +143,12 @@ internal fun sdxlFit(s: Pair<Int, Int>): Pair<Int, Int> {
     val h1max = 6144 / w1; val hmax = h1max * 16 / 64 * 64
     return s.first to minOf(s.second, hmax).coerceAtLeast(256)
 }
-internal fun sizeScalable(model: String) = model != "yue" && model != "zimage"
+internal fun sizeScalable(model: String) = model != "yue"
 
 internal fun MainActivity.generate(jobs: List<Job>) {
     TrEngine.stopAll(Logs::add)   // 翻译进程若还活着，先停掉：它抢的是 CPU，生图要喂 NPU
     if (uiPreview) { status(tr(R.string.ui_preview_this_phone_cannot_run)); ApiServer.finish(false, "UI preview build"); return }
-    if (models.installed(chip!!).none { it.isModel }) { status(tr(R.string.no_model_on_this_phone_yet_2)); ApiServer.finish(false, "no model installed"); return }
+    if (!hasAnyModel()) { status(tr(R.string.no_model_on_this_phone_yet_2)); ApiServer.finish(false, "no model installed"); return }
     val count = jobs.size
     running = true; stopRequested = false; graphView?.locked = true; Engine.abort(false)
     songs.pause()
@@ -145,19 +182,20 @@ internal fun MainActivity.generate(jobs: List<Job>) {
                 // a picture costs several percent of battery, and a phone charging from a computer's USB port loses
                 // more than it gains: a run of pictures stops itself before the phone does
                 val bat = getSystemService(android.os.BatteryManager::class.java).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                if (bat in 1..14) { Logs.add("stopped: battery $bat%")
+                if (bat in 1..4) { Logs.add("stopped: battery $bat%")   // 下限 5%：低于 5% 才停
                     status(tr(R.string.battery_at_stopped_charge_the, bat)); break }
                 val (prompt0, steps, seedIn, w, h) = jobs[k]
-                // 不做自动翻译：prompt 就是输入框/译文框里的最终文本（翻译按按钮才发生，见 MainActivity 的 trBtn）
+                // 不做自动翻译：prompt 就是输入框/译文框里的最终文本（翻译按按钮才发生，见 MainActivity 的 translationCard）
                 val prompt = prompt0
+                runPromptRaw = jobs[k].raw ?: prompt0   // 关键词展开前的原文：元数据 prompt_raw（信息面板/“使用这些设置”用它还原）
                 val seed = seedIn ?: (System.nanoTime() and 0x7FFFFFFFFFFFL)
                 lastSeed = seed; prefs.edit().putLong("last_seed", seed).apply()
                 val tRun = System.currentTimeMillis(); if (jobs[k].model != "yue") GenStats.start(this@generate)
-                Logs.add("gen ${jobs[k].model} ${w}x$h steps $steps seed $seed (${k + 1}/$count) · weights ${weightFmt(jobs[k].model)} · encoder ${models.teFmt(jobs[k].model)}" +
+                Logs.add("gen ${jobs[k].model} ${w}x$h steps $steps seed $seed (${k + 1}/$count) · weights ${weightFmt(jobs[k].model)} · encoder ${encFmt(jobs[k].model)}" +
                     (Advanced.custom(jobs[k].model).takeIf { Custom.isFineTune(root, jobs[k].model) }?.let { " · fine-tune $it" } ?: "")); stepNow = -1; stepsNow = steps
                 if (jobs[k].model == "yue") { if (makeSong(root, prompt, seed, k, count, tRun)) made++; continue }
                 if (jobs[k].model == "klein" || jobs[k].model == "klein9") { if (makeKlein(root, qtok, prompt, steps, seed, w, h, k, count, tRun, jobs[k].loras, jobs[k].model)) made++; continue }
-                if (jobs[k].model == "zimage") { if (makeZImage(root, qtok, prompt, steps, seed, k, count, tRun)) made++; continue }
+                if (jobs[k].model == "zimage") { if (makeZImage(root, qtok, prompt, steps, seed, w, h, k, count, tRun, jobs[k].loras)) made++; continue }
                 if (jobs[k].model == "sdxl") { if (makeSdxl(root, prompt, steps, seed, w, h, k, count, tRun, jobs[k].loras)) made++; continue }
                 if (jobs[k].model == "moss") { if (makeMoss(root, prompt, steps, seed, w, h, k, count, tRun, jobs[k].loras)) made++; continue }
                 val anima = jobs[k].model == "anima"
@@ -178,12 +216,15 @@ internal fun MainActivity.generate(jobs: List<Job>) {
                 // the engines bake the chosen ones exactly, one after another, from their own folders
                 val loraSet = if (sel.isEmpty()) null else LoraSet.write(File(root, "lora/${jobs[k].model}/.set.txt"), sel.map { it.first to it.second / 100f })
                 if (lora != null) Logs.add("lora " + sel.joinToString(", ") { "${it.first.name} ${it.second}" })
-                val kg = if (anima) null else KreaGen(root, models.bundle, { Logs.add(it) }, { status(it) }, { stopRequested }, w, h, lora, pct, loraSet)
+                // Krea 2 edit: the start pictures are references (up to 3) instead of img2img's start
+                val kEdit = !anima && editMode("krea")
+                val kRefs = if (kEdit) imgRefs().mapNotNull { android.graphics.BitmapFactory.decodeFile(it.absolutePath) } else emptyList()
+                val kg = if (anima) null else KreaGen(root, models.bundle, { Logs.add(it) }, { status(it) }, { stopRequested }, w, h, lora, pct, loraSet, kRefs)
                 val key = "$w x $h " + sel.joinToString("+") { "${it.first.name}:${it.second}" }
                 if (!anima || key != agKey) { agKept?.close(); agKept = null }
                 val ag = if (!anima) null else agKept ?: AnimaGen(root, File(root, "anima_bundle"), { Logs.add(it) }, { status(it) }, { stopRequested }, w, h,
                     lora?.let { status(tr(R.string.preparing_the_lora)); LoraImport.activateAnima(it, File(root, "lora/anima/.active"), pct) }, loraSet = loraSet).also { agKept = it; agKey = key }
-                val t0 = System.currentTimeMillis(); var t1 = t0
+                val t0 = System.currentTimeMillis(); var t1 = t0; var d1 = -1
                 val preview = { x0: FloatArray -> runCatching { KreaGen.preview(x0, h / 8, w / 8) }.getOrNull()?.let { b -> runOnUiThread { img.setImageBitmap(b) }; graphView?.picture = b }; Unit }
                 // the bar and the status move with every block, not once a
                 // step: a Krea step is over a minute
@@ -196,12 +237,12 @@ internal fun MainActivity.generate(jobs: List<Job>) {
                     lastDone = done
                     // time left from the pace of the pieces themselves: the text encoding before them is a
                     // one-off, and counting it made the first minutes read several minutes too long
-                    if (done == 1) { t1 = System.currentTimeMillis(); runOnUiThread { bar.isIndeterminate = false; bar.max = total * 100 } }
-                    val left = if (done > 1) (System.currentTimeMillis() - t1) * (total - done) / (done - 1) / 1000 else 0L
+                    if (d1 < 0 || done < d1) { t1 = System.currentTimeMillis(); d1 = done; runOnUiThread { bar.isIndeterminate = false; bar.max = total * 100 } }   // the first report seen, not done == 1: grouped reports or an img2img skip it (t1 stayed 0: millions of minutes)
+                    val left = if (d1 >= 0 && done > d1) (System.currentTimeMillis() - t1) * (total - done) / (done - d1) / 1000 else 0L
                     // something on screen has to move the whole time or it looks hung: the percent and the
                     // seconds change with every piece, the bar with them
                     val line = (if (count > 1) tr(R.string.picture, k + 1, count) else "") +
-                        tr(R.string.step_about_left, i + 1, steps, done * 100 / total, hhmm(left))
+                        tr(R.string.step_about_left, i + 1, steps, done * 100 / total, leftStr(left))
                     if (!stopRequested) status(line)
                     runOnUiThread { bar.setProgress(done * 100, true) }
                     graphView?.let { it.active = "sampler"; it.progress = done.toFloat() / total; it.locked = true }
@@ -210,7 +251,7 @@ internal fun MainActivity.generate(jobs: List<Job>) {
                 runOnUiThread { bar.progress = 0; bar.isIndeterminate = true }
                 // img2img: the start picture's latent, and the step the run starts from (the change asked for, in steps)
                 val dn = denoisePct()
-                val ready = imgStart().takeIf { it.isFile }?.let { f ->
+                val ready = imgStart().takeIf { it.isFile && !kEdit }?.let { f ->
                     if (!KreaGen.canEncode(root, w, h)) { Logs.add("img2img: no encoder for ${w}x$h, text to image instead"); return@let null }
                     status(tr(R.string.reading_the_start_image))
                     android.graphics.BitmapFactory.decodeFile(f.absolutePath)?.let { b -> Img2Img.prepare(root, b, w, h, imgFit(), imgMask()).also { b.recycle() } }
@@ -240,7 +281,7 @@ internal fun MainActivity.generate(jobs: List<Job>) {
                     Engine.nofp16Info()?.let { Logs.add("  $it (vae)") }
                 }
                 val meta = org.json.JSONObject().apply {
-                    put("model", modelName(chip!!, jobs[k].model, weightFmt(jobs[k].model))); put("model_id", jobs[k].model); put("app", "Kroma"); put("ai_generated", true)
+                    put("model", modelName(chip!!, jobs[k].model, weightFmt(jobs[k].model))); put("app", "Metheus-Qing"); put("ai_generated", true)
                     put("prompt", prompt); put("seed", seed); put("steps", if (stopRequested) doneSteps else steps); put("width", w); put("height", h)
                     if (lora != null) { put("lora", lora.name); put("lora_strength", pct.toDouble()) }
                     if (init != null) put("denoise", dn / 100.0)
@@ -263,8 +304,9 @@ internal fun MainActivity.generate(jobs: List<Job>) {
             Logs.add("ERROR ${e.stackTraceToString().take(3000)}")
             status(tr(R.string.error) + (e.message ?: e.javaClass.simpleName) + tr(R.string.nsettings_send_the_log))
         } finally {
+            agKept?.close(); Engine.dropBaked(); Engine.vdecDrop(); Logs.diagEnd(); GenStats.stop(); runPromptRaw = null
+            // a picture asked for over the local API: answered (the picture, or why there is none: stopped, filtered, an error)
             ApiServer.finish(made > 0, null)   // mod: 接口任务在这里收尾
-            agKept?.close(); Engine.dropBaked(); Engine.vdecDrop(); Logs.diagEnd(); GenStats.stop()
             GenService.stop(this, if (made > 0) tr(if (prefs.getBoolean("auto_save", false)) R.string.picture_s_saved else R.string.picture_s_ready, made) else null)
             runOnUiThread { rootScroll?.post { rootScroll?.fullScroll(View.FOCUS_DOWN) }; val then = afterRun; afterRun = null; if (made > 0 && !stopRequested) then?.let { ticker.post { it() } }
                 running = false; graphView?.let { if (it.active != "upscale") { it.active = null; it.progress = -1f; it.locked = false } }; goBtn.text = tr(R.string.generate); bar.visibility = View.INVISIBLE; lockTv.visibility = View.GONE; window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -275,7 +317,7 @@ internal fun MainActivity.generate(jobs: List<Job>) {
 
 /** One FLUX.2 Klein picture (the built-in models are distilled to 4 steps, one pass; a fine-tune's CFG and negative from the extended settings). True when it was saved. */
 internal fun MainActivity.makeKlein(root: File, qtok: QwenTok, prompt: String, steps0: Int, seed: Long, w: Int, h: Int, k: Int, count: Int, tRun: Long, loras: List<Pair<String, Int>> = emptyList(), id: String = "klein"): Boolean {
-    val b = File(root, if (id == "klein9") "klein9_bundle" else "klein_bundle"); val gh = h / 16; val gw = w / 16; val steps = steps0; var t1 = 0L
+    val b = File(root, if (id == "klein9") "klein9_bundle" else "klein_bundle"); val gh = h / 16; val gw = w / 16; val steps = steps0; var t1 = 0L; var d1 = -1
     val vae = File(b, "vae").takeIf { it.isDirectory } ?: File(root, "moss_bundle/vae")
     runOnUiThread { bar.progress = 0; bar.isIndeterminate = true }
     status(tr(R.string.preparing))
@@ -295,17 +337,20 @@ internal fun MainActivity.makeKlein(root: File, qtok: QwenTok, prompt: String, s
         Logs.add("  text ${ids.size} tokens · ${(System.currentTimeMillis() - t0) / 1000.0}s · " + ctx.let { c -> var bad = 0; var mx = 0f; for (v in c) { if (!v.isFinite()) bad++ else if (kotlin.math.abs(v) > mx) mx = kotlin.math.abs(v) }; "ctx max|x| %.2f · NaN/inf $bad of ${c.size}".format(mx) })
         val preview = { x: FloatArray -> runCatching { MossGen.preview(x, gh, gw) }.getOrNull()?.let { p -> runOnUiThread { img.setImageBitmap(p) }; graphView?.picture = p }; Unit }
         val nb = g.blocks; val total = steps * nb
-        // a start image is Klein's reference picture (editing: the prompt says what to change)
+        // the start pictures: references to edit (the prompt says what to change), or img2img's one start picture (the chip under it)
         // the reference pictures share about a megapixel (their tokens join the picture's in every attention)
-        val files = imgRefs()
-        if (files.isNotEmpty()) status(tr(R.string.reading_the_reference_pictures))
-        val refs = files.mapNotNull { f -> android.graphics.BitmapFactory.decodeFile(f.absolutePath)?.let { bm -> KleinGen.encodeRef(bm, vae, area = 1024 * 1024 / files.size, log = { Logs.add(it) }) } }
-        g.generate(ctx, ids.size, gh, gw, seed, steps, { stopRequested }, preview, refs, negCtx, negIds?.size ?: 0, tune.cfg.toFloat()) { i, u ->
+        val edit = editMode(id); val files = imgRefs()
+        if (files.isNotEmpty()) status(tr(if (edit) R.string.reading_the_reference_pictures else R.string.reading_the_start_image))
+        val refs = if (!edit) emptyList() else files.mapNotNull { f -> android.graphics.BitmapFactory.decodeFile(f.absolutePath)?.let { bm -> KleinGen.encodeRef(bm, vae, area = 1024 * 1024 / files.size, log = { Logs.add(it) }) } }
+        val init = if (edit) null else files.firstOrNull()?.let { f -> android.graphics.BitmapFactory.decodeFile(f.absolutePath)?.let { bm -> KleinGen.encodeStart(bm, vae, w, h) { Logs.add(it) }.also { bm.recycle() } } }
+        val dn = denoisePct(); val from = if (init == null) 0 else Math.round(steps * (100 - dn) / 100f).coerceIn(0, steps - 1)
+        if (init != null) Logs.add("img2img: change $dn%, from step ${from + 1}/$steps")
+        g.generate(ctx, ids.size, gh, gw, seed, steps, { stopRequested }, preview, refs, negCtx, negIds?.size ?: 0, tune.cfg.toFloat(), init, from) { i, u ->
             stepNow = i; stepsNow = steps
             val done = i * nb + u
-            if (done == 1) { t1 = System.currentTimeMillis(); runOnUiThread { bar.isIndeterminate = false; bar.max = total * 100 } }
-            val left = if (done > 1) (System.currentTimeMillis() - t1) * (total - done) / (done - 1) / 1000 else 0L
-            val line = (if (count > 1) tr(R.string.picture, k + 1, count) else "") + tr(R.string.step_about_left, i + 1, steps, done * 100 / total, hhmm(left))
+            if (d1 < 0 || done < d1) { t1 = System.currentTimeMillis(); d1 = done; runOnUiThread { bar.isIndeterminate = false; bar.max = total * 100 } }   // the first report seen, not done == 1: grouped reports or an img2img skip it (t1 stayed 0: millions of minutes)
+            val left = if (d1 >= 0 && done > d1) (System.currentTimeMillis() - t1) * (total - done) / (done - d1) / 1000 else 0L
+            val line = (if (count > 1) tr(R.string.picture, k + 1, count) else "") + tr(R.string.step_about_left, i + 1, steps, done * 100 / total, leftStr(left))
             if (!stopRequested) status(line)
             runOnUiThread { bar.setProgress(done * 100, true) }
             if (u % 8 == 0 || u == nb) GenService.update(this, line, done, total)
@@ -314,9 +359,16 @@ internal fun MainActivity.makeKlein(root: File, qtok: QwenTok, prompt: String, s
     if (stopRequested) { status(tr(R.string.stopped)); return false }
     status(tr(R.string.decoding))
     val tVae = System.currentTimeMillis()
-    val bmp = MossGen.decode(x0, gh, gw, vae).also { Logs.add("  vae ${System.currentTimeMillis() - tVae}ms") }
+    val bmp0 = MossGen.decode(x0, gh, gw, vae).also { Logs.add("  vae ${System.currentTimeMillis() - tVae}ms") }
+    // editing with one reference and "changed part only": the reference's own pixels wherever the edit left it about the same
+    val mk = imgMask().takeIf { editMode(id) && it.isFile }?.let { android.graphics.BitmapFactory.decodeFile(it.absolutePath) }
+    val bmp = if (mk != null)
+        android.graphics.BitmapFactory.decodeFile(imgStart().absolutePath)?.let { r -> EditKeep.masked(r, bmp0, mk) { Logs.add(it) }.also { r.recycle() } }.also { mk.recycle() } ?: bmp0
+    else if (editMode(id) && prefs.getBoolean("edit_keep", false) && imgRefs().size == 1)
+        android.graphics.BitmapFactory.decodeFile(imgRefs()[0].absolutePath)?.let { r -> EditKeep.onto(r, bmp0) { Logs.add(it) }.also { r.recycle() } } ?: bmp0
+    else bmp0
     val meta = org.json.JSONObject().apply {
-        put("model", modelName(chip!!, id, weightFmt(id))); put("model_id", id); put("app", "Kroma"); put("ai_generated", true)
+        put("model", modelName(chip!!, id, weightFmt(id))); put("app", "Metheus-Qing"); put("ai_generated", true)
         put("prompt", prompt); put("seed", seed); put("steps", steps); put("width", w); put("height", h)
         if (tune.usesCfg) { put("cfg", tune.cfg); if (tune.negative.isNotEmpty()) put("negative", tune.negative) }
         if (fineTune) Advanced.custom(id).takeIf { it.isNotEmpty() }?.let { put("finetune", it) }
@@ -327,23 +379,28 @@ internal fun MainActivity.makeKlein(root: File, qtok: QwenTok, prompt: String, s
     return true
 }
 
-/** One Z-Image Turbo picture (ZImageGen: zimage_bundle/): 1024 x 1024, the slider's steps (8 usual), one pass. True when it was saved. */
-internal fun MainActivity.makeZImage(root: File, qtok: QwenTok, prompt: String, steps: Int, seed: Long, k: Int, count: Int, tRun: Long): Boolean {
-    val b = File(root, "zimage_bundle"); var t1 = 0L
+/** One Z-Image Turbo picture (ZImageGen: zimage_bundle/): [w] x [h] (64s, up to 2048 x 2048), the slider's steps (8 usual), one pass. True when it was saved. */
+internal fun MainActivity.makeZImage(root: File, qtok: QwenTok, prompt: String, steps: Int, seed: Long, w: Int, h: Int, k: Int, count: Int, tRun: Long, loras: List<Pair<String, Int>> = emptyList()): Boolean {
+    val b = File(root, "zimage_bundle"); var t1 = 0L; var d1 = -1
     runOnUiThread { bar.progress = 0; bar.isIndeterminate = true }
     status(tr(R.string.preparing))
-    val x0 = ZImageGen(File(b, "engine")) { Logs.add(it) }.use { g ->
+    // a fine-tune or the INT8 copy (custom/<name>/engine) in place of the bundle's blocks; the text encoder and the VAE stay the bundle's
+    val eng = Custom.engineDir(root, "zimage")?.also { Logs.add("  model: ${it.parentFile?.name}") } ?: File(b, "engine")
+    val x0 = ZImageGen(eng, w, h) { Logs.add(it) }.use { g ->
+        // the LoRAs run as they are in the engine, nothing baked
+        val mine = loras.mapNotNull { (n, p) -> File(root, "lora/zimage/$n").takeIf { it.isDirectory }?.let { it to p / 100f } }
+        if (mine.isNotEmpty()) { g.loraSet = LoraSet.write(File(b, ".set.txt"), mine); Logs.add("lora " + mine.joinToString(", ") { "${it.first.name} ${(it.second * 100).toInt()}" }) }
         val t0 = System.currentTimeMillis()
         val ids = ZImageGen.promptIds(qtok, prompt); val hid = g.encode(File(b, "kte"), ids)
         Logs.add("  text ${ids.size} tokens · ${(System.currentTimeMillis() - t0) / 1000.0}s · " + hid.let { c -> var bad = 0; var mx = 0f; for (v in c) { if (!v.isFinite()) bad++ else if (kotlin.math.abs(v) > mx) mx = kotlin.math.abs(v) }; "max|x| %.2f · NaN/inf $bad of ${c.size}".format(mx) })
-        val preview = { x: FloatArray -> runCatching { ZImageGen.preview(x) }.getOrNull()?.let { p -> runOnUiThread { img.setImageBitmap(p) }; graphView?.picture = p }; Unit }
+        val preview = { x: FloatArray -> runCatching { ZImageGen.preview(x, w, h) }.getOrNull()?.let { p -> runOnUiThread { img.setImageBitmap(p) }; graphView?.picture = p }; Unit }
         val nb = 32; val total = steps * nb
         g.generate(hid, ids.size, seed, steps, { stopRequested }, preview) { i, u ->
             stepNow = i; stepsNow = steps
             val done = i * nb + u
-            if (done == 1) { t1 = System.currentTimeMillis(); runOnUiThread { bar.isIndeterminate = false; bar.max = total * 100 } }
-            val left = if (done > 1) (System.currentTimeMillis() - t1) * (total - done) / (done - 1) / 1000 else 0L
-            val line = (if (count > 1) tr(R.string.picture, k + 1, count) else "") + tr(R.string.step_about_left, i + 1, steps, done * 100 / total, hhmm(left))
+            if (d1 < 0 || done < d1) { t1 = System.currentTimeMillis(); d1 = done; runOnUiThread { bar.isIndeterminate = false; bar.max = total * 100 } }   // the first report seen, not done == 1: grouped reports or an img2img skip it (t1 stayed 0: millions of minutes)
+            val left = if (d1 >= 0 && done > d1) (System.currentTimeMillis() - t1) * (total - done) / (done - d1) / 1000 else 0L
+            val line = (if (count > 1) tr(R.string.picture, k + 1, count) else "") + tr(R.string.step_about_left, i + 1, steps, done * 100 / total, leftStr(left))
             if (!stopRequested) status(line)
             runOnUiThread { bar.setProgress(done * 100, true) }
             if (u % 8 == 0 || u == nb) GenService.update(this, line, done, total)
@@ -352,10 +409,10 @@ internal fun MainActivity.makeZImage(root: File, qtok: QwenTok, prompt: String, 
     if (stopRequested) { status(tr(R.string.stopped)); return false }
     status(tr(R.string.decoding))
     val tVae = System.currentTimeMillis()
-    val bmp = ZImageGen.decode(x0, File(b, "vae")).also { Logs.add("  vae ${System.currentTimeMillis() - tVae}ms") }
+    val bmp = ZImageGen.decode(x0, File(b, "vae"), w, h).also { Logs.add("  vae ${System.currentTimeMillis() - tVae}ms") }
     val meta = org.json.JSONObject().apply {
-        put("model", modelName(chip!!, "zimage", weightFmt("zimage"))); put("app", "Kroma"); put("ai_generated", true)
-        put("prompt", prompt); put("seed", seed); put("steps", steps); put("width", 1024); put("height", 1024)
+        put("model", modelName(chip!!, "zimage", weightFmt("zimage"))); put("app", "Metheus-Qing"); put("ai_generated", true)
+        put("prompt", prompt); put("seed", seed); put("steps", steps); put("width", w); put("height", h)
     }.toString()
     if (!deliver(bmp, prompt, "kroma_$seed", meta, "zimage")) return false
     Logs.add("done in ${hhmm1(System.currentTimeMillis() - tRun)}")
@@ -412,7 +469,7 @@ internal fun MainActivity.makeSdxl(root: File, prompt: String, steps0: Int, seed
         if (t1 == 0L && pos > 0f) { t1 = now; pos1 = pos }      // timed from the first piece: the text encoding before it is a one-off
         val left = if (t1 > 0 && pos - pos1 > 0.05f) ((now - t1) / (pos - pos1) * (steps - pos) / 1000).toLong() else 0L
         val done = (pos * n).toInt().coerceIn(0, total)
-        val line = (if (count > 1) tr(R.string.picture, k + 1, count) else "") + tr(R.string.step_about_left, minOf(s + 1, steps), steps, done * 100 / total, hhmm(left))
+        val line = (if (count > 1) tr(R.string.picture, k + 1, count) else "") + tr(R.string.step_about_left, minOf(s + 1, steps), steps, done * 100 / total, leftStr(left))
         if (!stopRequested) status(line)
         runOnUiThread { bar.max = total * 100; bar.setProgress(done * 100, true) }
         if (d % 4 == 0 || d == n) GenService.update(this, line, done, total)
@@ -423,7 +480,7 @@ internal fun MainActivity.makeSdxl(root: File, prompt: String, steps0: Int, seed
     val tVae = System.currentTimeMillis()
     val bmp = g.decode(z, h, w).also { Logs.add("  vae ${System.currentTimeMillis() - tVae}ms") }
     val meta = org.json.JSONObject().apply {
-        put("model", modelName(chip!!, "sdxl", weightFmt("sdxl"))); put("model_id", "sdxl"); put("app", "Kroma"); put("ai_generated", true)
+        put("model", modelName(chip!!, "sdxl", weightFmt("sdxl"))); put("app", "Metheus-Qing"); put("ai_generated", true)
         put("prompt", prompt); put("seed", seed); put("steps", steps); put("cfg", cfg); put("width", w); put("height", h); if (neg.isNotEmpty()) put("negative", neg)
     }.toString()
     if (!deliver(bmp, prompt, "kroma_$seed", meta, "sdxl")) return false
@@ -438,7 +495,7 @@ internal fun MainActivity.makeSdxl(root: File, prompt: String, steps0: Int, seed
  */
 internal fun MainActivity.makeMoss(root: File, prompt: String, steps0: Int, seed: Long, w: Int, h: Int, k: Int, count: Int, tRun: Long, loras: List<Pair<String, Int>> = emptyList()): Boolean {
     val b = File(root, "moss_bundle"); val eng = Custom.engineDir(root, "moss") ?: File(b, "engine")
-    val gh = h / 16; val gw = w / 16; var t1 = 0L
+    val gh = h / 16; val gw = w / 16; var t1 = 0L; var d1 = -1
     runOnUiThread { bar.progress = 0; bar.isIndeterminate = true }
     status(tr(R.string.preparing))
     // HaDeS-MOSS-Turbo (the default) or, chosen in extended mode, any shared sampler on the model as released
@@ -461,9 +518,9 @@ internal fun MainActivity.makeMoss(root: File, prompt: String, steps0: Int, seed
         val onStep = { i: Int, u: Int ->
             stepNow = i; stepsNow = steps
             val done = i * nb + u
-            if (done == 1) { t1 = System.currentTimeMillis(); runOnUiThread { bar.isIndeterminate = false; bar.max = total * 100 } }
-            val left = if (done > 1) (System.currentTimeMillis() - t1) * (total - done) / (done - 1) / 1000 else 0L
-            val line = (if (count > 1) tr(R.string.picture, k + 1, count) else "") + tr(R.string.step_about_left, i + 1, steps, done * 100 / total, hhmm(left))
+            if (d1 < 0 || done < d1) { t1 = System.currentTimeMillis(); d1 = done; runOnUiThread { bar.isIndeterminate = false; bar.max = total * 100 } }   // the first report seen, not done == 1: grouped reports or an img2img skip it (t1 stayed 0: millions of minutes)
+            val left = if (d1 >= 0 && done > d1) (System.currentTimeMillis() - t1) * (total - done) / (done - d1) / 1000 else 0L
+            val line = (if (count > 1) tr(R.string.picture, k + 1, count) else "") + tr(R.string.step_about_left, i + 1, steps, done * 100 / total, leftStr(left))
             if (!stopRequested) status(line)
             runOnUiThread { bar.setProgress(done * 100, true) }
             if (u % 8 == 0 || u == nb) GenService.update(this, line, done, total)
@@ -486,7 +543,7 @@ internal fun MainActivity.makeMoss(root: File, prompt: String, steps0: Int, seed
     val tVae = System.currentTimeMillis()
     val bmp = MossGen.decode(x0, gh, gw, File(b, "vae")).also { Logs.add("  vae ${System.currentTimeMillis() - tVae}ms"); GenStats.stage("vae", System.currentTimeMillis() - tVae) }
     val meta = org.json.JSONObject().apply {
-        put("model", modelName(chip!!, "moss", weightFmt("moss"))); put("model_id", "moss"); put("app", "Kroma"); put("ai_generated", true)
+        put("model", modelName(chip!!, "moss", weightFmt("moss"))); put("model_id", "moss"); put("app", "Metheus-Qing"); put("ai_generated", true)
         put("prompt", prompt); put("seed", seed); put("steps", steps); put("width", w); put("height", h)
         put("sampler", tune.sampler); put("scheduler", tune.scheduler)
         if (turbo) put("turbo", turboDir.name)   // turbo4 / turbo8：HaDeS 蒸馏对
@@ -547,7 +604,7 @@ internal fun MainActivity.makeSong(root: File, prompt: String, seed: Long, k: In
                 "nar", "vae" -> if (b > 0) "${a.coerceAtMost(b)}/$b" else null
                 else -> null }
             val time = if ((st == "nar" || st == "vae") && a > a0 && b > a)
-                tr(R.string.yue_left).format(hhmm(((now - t0).toDouble() / (a - a0) * (b - a) / 1000).toLong()))
+                leftStr(((now - t0).toDouble() / (a - a0) * (b - a) / 1000).toLong())
                 else tr(R.string.yue_elapsed).format(hhmm((now - tRun) / 1000))
             val line = (if (count > 1) tr(R.string.picture, k + 1, count) else "") +
                 listOfNotNull("${order.indexOf(st) + 1}/4 " + (names[st] ?: st), detail, time).joinToString(" · ")
@@ -555,7 +612,7 @@ internal fun MainActivity.makeSong(root: File, prompt: String, seed: Long, k: In
             runOnUiThread { bar.setProgress(pct * 100, true) }
             GenService.update(this, line, pct, 100)
         }
-    }, stop = { stopRequested }, floor = floor)
+    }, stop = { stopRequested }, floor = floor, steps = yueSteps().also { Logs.add("  yue: $it diffusion steps") })
     if (!ok) { status(tr(R.string.stopped)); return false }
     saveSongInputs(f, prompt, seed, yueSeconds(), songTitle)
     exportSong(f, true)
@@ -574,7 +631,13 @@ internal fun MainActivity.deliver(bmp: Bitmap, prompt: String, name: String, met
     val meta1 = trSource?.let { src -> runCatching { org.json.JSONObject(meta0).put("prompt_original", src).put("translated_by", "PLaMo 3 Translate 0.8B").toString() }.getOrNull() } ?: meta0
     // the model's id and the LoRAs on it, for reading the settings back from the picture (applyPictureMeta)
     // the time and the battery's temperature over this picture, for the viewer's information panel (GenStats)
-    val meta = runCatching { org.json.JSONObject(meta1).apply { put("model_id", model); GenStats.take(this@deliver)?.let { put("gen", it) }
+    // a fine-tune: the model is the family alone ("Anima"), not the built-in model's full name ("Anima Turbo 1.1 ..."), which it is not
+    val meta = runCatching { org.json.JSONObject(meta1).apply { put("model_id", model)
+        // 完整模型名（含版本、NPU、权重格式）留在 model 里；微调另记一行，不再把 model 降成家族名
+        if (optString("model").isEmpty()) put("model", modelName(chip!!, model, weightFmt(model)))
+        put("model_family", ModelKind.family(model))
+        GenStats.take(this@deliver)?.let { put("gen", it) }
+        runPromptRaw?.takeIf { it.isNotEmpty() }?.let { put("prompt_raw", it) }
         loraList(model).takeIf { it.isNotEmpty() }?.let { l -> put("loras", org.json.JSONArray().also { a -> l.forEach { (n, p) -> a.put(org.json.JSONObject().put("name", n).put("pct", p)) } }) } }.toString() }.getOrDefault(meta1)
     // an adult who turned adult content on, and a prompt with no word for a minor: the picture is shown whatever the classifier says,
     // so it is not asked. With a minor's word it still runs: a flagged picture is discarded then, for everyone
@@ -644,9 +707,9 @@ internal fun MainActivity.releaseBlurred() {
 }
 
 /**
- * A finished picture goes to the app's cache as a PNG, not to the gallery: the user looks first and saves what is worth
- * keeping (Settings has "save automatically" for those who want every picture). What is never saved is gone when the
- * app next starts.
+ * A finished picture goes to the app's own files as a PNG (Pictures), not to the gallery: the user looks first and saves
+ * what is worth keeping, to the gallery or (a long press on Save) a file of their choice. Settings has "save automatically"
+ * for those who want every picture in the gallery. Nothing is deleted unless the user deletes it.
  */
 internal fun MainActivity.keep(bmp: Bitmap, name: String, meta: String?): File {
     val png = java.io.ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
@@ -681,6 +744,12 @@ internal fun MainActivity.addShot(f: File, meta: String?) {
     shots.add(f to meta); if (shots.size > 50) shots.removeAt(0); shotAt = shots.size - 1; buttons()
 }
 
+/**
+ * The lists read back from the pictures folder (a start, or the setting moved them): the ones not saved yet, the list under the
+ * picture, and the one on screen ([last] if it is still there, else the newest).
+ */
+
+
 /** page to picture i of this session's list */
 internal fun MainActivity.showShot(i: Int, force: Boolean = false) {
     if (i < 0 || i >= shots.size || (i == shotAt && !force)) return
@@ -694,6 +763,12 @@ internal fun MainActivity.saveShown() {
     if (synchronized(pending) { pending.remove(f) }) { val ok = export(f) != null; Logs.add("saved 1 to the gallery: $ok"); status(tr(R.string.saved_to_gallery, if (ok) 1 else 0)) }
     buttons()
 }
+
+/** Save, held: the picture on screen to a file the user picks (the system's "save as"), wherever they like */
+
+
+/** the file picked for "save as": the picture on screen written into it */
+
 
 internal fun MainActivity.saveAll() {
     val files = synchronized(pending) { pending.toList().also { pending.clear() } }
@@ -715,12 +790,12 @@ internal fun MainActivity.reportPicture() {
             val o = org.json.JSONObject(meta); if (!withPrompt.isChecked) o.remove("prompt")
             o.put("filter_score", "%.3f".format(lastScore)); o.put("device", "${Build.MANUFACTURER} ${Build.MODEL} ${Build.SOC_MODEL}")
             Logs.add("picture reported")
-            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Kroma content report")
-                .putExtra(Intent.EXTRA_TEXT, "Kroma content report\n" + o.toString(2) + "\n\n" + REPO_URL + "/issues"), tr(R.string.report_this_picture)))
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Metheus-Qing content report")
+                .putExtra(Intent.EXTRA_TEXT, "Metheus-Qing content report\n" + o.toString(2) + "\n\n" + REPO_URL + "/issues"), tr(R.string.report_this_picture)))
         }.setNegativeButton(tr(R.string.cancel), null).show()
 }
 
-/** A picture from the cache into Pictures/Kroma. */
+
 internal fun MainActivity.export(f: File): Uri? = runCatching {
     val cv = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, f.name); put(MediaStore.Images.Media.MIME_TYPE, "image/png")
@@ -763,3 +838,10 @@ internal fun MainActivity.weightFmt(id: String): String {
     val dir = Custom.engineDir(root, id) ?: File(root, "${id}_bundle/engine")
     return when (runCatching { File(dir, "format.txt").readText().trim().take(2) }.getOrDefault("")) { "q8" -> "Q8"; "q4" -> "Q4"; "i8" -> "INT8"; else -> "fp16" }
 }
+
+/** a model to draw with: an installed pack, or a Z-Image bundle placed on the phone (it is listed then, see the model list) */
+internal fun MainActivity.hasAnyModel() = models.installed(chip!!).any { it.isModel } || (ZImageGen.chipOk(chip) && ZImageGen.present(models.root))
+
+/** the text encoder's weight format for the log: the chosen one, or for Z-Image (no set to choose) what its kte/format.txt says */
+internal fun MainActivity.encFmt(model: String) = if (model == "zimage") runCatching { File(models.root, "zimage_bundle/kte/format.txt").readText().trim() }.getOrNull()?.ifEmpty { null } ?: "f16"
+    else models.teFmt(model)

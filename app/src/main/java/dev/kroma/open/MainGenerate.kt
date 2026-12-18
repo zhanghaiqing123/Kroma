@@ -191,6 +191,8 @@ internal fun MainActivity.generate(jobs: List<Job>) {
                 val seed = seedIn ?: (System.nanoTime() and 0x7FFFFFFFFFFFL)
                 lastSeed = seed; prefs.edit().putLong("last_seed", seed).apply()
                 val tRun = System.currentTimeMillis(); if (jobs[k].model != "yue") GenStats.start(this@generate)
+                // 这一张自己的采样器/调度器（接口请求带的）：只对这张生效，出图后清掉
+                Advanced.runSampler = jobs[k].sampler; Advanced.runScheduler = jobs[k].scheduler
                 Logs.add("gen ${jobs[k].model} ${w}x$h steps $steps seed $seed (${k + 1}/$count) · weights ${weightFmt(jobs[k].model)} · encoder ${encFmt(jobs[k].model)}" +
                     (Advanced.custom(jobs[k].model).takeIf { Custom.isFineTune(root, jobs[k].model) }?.let { " · fine-tune $it" } ?: "")); stepNow = -1; stepsNow = steps
                 if (jobs[k].model == "yue") { if (makeSong(root, prompt, seed, k, count, tRun)) made++; continue }
@@ -262,7 +264,8 @@ internal fun MainActivity.generate(jobs: List<Job>) {
                 if (init != null) Logs.add("img2img: change $dn%, from step ${from + 1}/$steps" + (if (mask != null) ", mask ${"%.0f".format(mask.average() * 100)}%" else "") + if (imgFit()) ", fit" else "")
                 run0 = from
                 val x = if (anima) ag!!.generate(prompt, qtok, steps, seed, preview, onUnit, Advanced.tuning("anima"), init, from, mask) { _, _ -> }
-                        else kg!!.generate(prompt, qtok, steps, seed, preview, onUnit, init, from, mask, Advanced.tuning("krea").takeIf { Advanced.on }) { _, _ -> }
+                        else kg!!.generate(prompt, qtok, steps, seed, preview, onUnit, init, from, mask,
+                            Advanced.tuning("krea").takeIf { Advanced.on || Advanced.runSampler != null || Advanced.runScheduler != null }) { _, _ -> }
                 val doneSteps = ag?.doneSteps ?: kg!!.doneSteps
                 // a stopped run keeps the denoised estimate once it is past half way; earlier it is still a blur
                 val xs = if (!stopRequested) x else (ag?.lastX0 ?: kg?.lastX0)?.takeIf { doneSteps * 2 >= steps }
@@ -305,6 +308,7 @@ internal fun MainActivity.generate(jobs: List<Job>) {
             status(tr(R.string.error) + (e.message ?: e.javaClass.simpleName) + tr(R.string.nsettings_send_the_log))
         } finally {
             agKept?.close(); Engine.dropBaked(); Engine.vdecDrop(); Logs.diagEnd(); GenStats.stop(); runPromptRaw = null
+            Advanced.runSampler = null; Advanced.runScheduler = null
             // a picture asked for over the local API: answered (the picture, or why there is none: stopped, filtered, an error)
             ApiServer.finish(made > 0, null)   // mod: 接口任务在这里收尾
             GenService.stop(this, if (made > 0) tr(if (prefs.getBoolean("auto_save", false)) R.string.picture_s_saved else R.string.picture_s_ready, made) else null)
@@ -326,7 +330,8 @@ internal fun MainActivity.makeKlein(root: File, qtok: QwenTok, prompt: String, s
     val fineTune = Custom.isFineTune(root, id)
     // the extended settings (CFG, negative) only when a fine-tune draws: the built-in models are distilled (cfg 1, one pass, no negative)
     val kt = Advanced.KLEIN_TURBO
-    val tune = if (fineTune) Advanced.tuning(id) else Advanced.Tuning(kt.sampler, kt.scheduler, kt.shift.toDouble(), kt.cfg.toDouble(), "")
+    val tune = if (fineTune || Advanced.runSampler != null || Advanced.runScheduler != null) Advanced.tuning(id)
+        else Advanced.Tuning(kt.sampler, kt.scheduler, kt.shift.toDouble(), kt.cfg.toDouble(), "")
     val x0 = KleinGen(custom ?: File(b, "engine")) { Logs.add(it) }.use { g ->
         val mine = loras.mapNotNull { (n, p) -> File(root, "lora/$id/$n").takeIf { it.isDirectory }?.let { it to p / 100f } }
         if (mine.isNotEmpty()) { g.loraSet = LoraSet.write(File(b, ".set.txt"), mine); Logs.add("lora " + mine.joinToString(", ") { "${it.first.name} ${(it.second * 100).toInt()}" }) }
@@ -636,7 +641,7 @@ internal fun MainActivity.deliver(bmp: Bitmap, prompt: String, name: String, met
         // 完整模型名（含版本、NPU、权重格式）留在 model 里；微调另记一行，不再把 model 降成家族名
         if (optString("model").isEmpty()) put("model", modelName(chip!!, model, weightFmt(model)))
         put("model_family", ModelKind.family(model))
-        GenStats.take(this@deliver)?.let { put("gen", it) }
+        GenStats.take(this@deliver)?.let { g -> put("gen", g); ApiServer.noteGen(g.toString()) }
         runPromptRaw?.takeIf { it.isNotEmpty() }?.let { put("prompt_raw", it) }
         loraList(model).takeIf { it.isNotEmpty() }?.let { l -> put("loras", org.json.JSONArray().also { a -> l.forEach { (n, p) -> a.put(org.json.JSONObject().put("name", n).put("pct", p)) } }) } }.toString() }.getOrDefault(meta1)
     // an adult who turned adult content on, and a prompt with no word for a minor: the picture is shown whatever the classifier says,

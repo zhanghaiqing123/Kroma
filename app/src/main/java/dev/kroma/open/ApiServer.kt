@@ -28,6 +28,8 @@ object ApiServer {
 
     @Volatile var port = DEFAULT_PORT
     @Volatile var running = false
+    @Volatile private var doneAt = 0L      // 图片写盘完成的时刻：generation_time_ms 计到这里（不含收尾/传输）
+    @Volatile private var genInfo: String? = null   // 本张的阶段耗时（GenStats：text/refiner/dit/vae），complete 事件带给脚本
 
     /** 当前接口任务（null = 空闲）。只允许一个，和界面生成共用同一把锁（activity.running） */
     @Volatile private var active: MainActivity.Job? = null
@@ -68,7 +70,9 @@ object ApiServer {
     }
 
     /** keep() 存下文件后调用：接口任务拿它作为结果 */
-    fun noteFile(f: File) { if (active != null) lastFile = f }
+    fun noteFile(f: File) { if (active != null) { lastFile = f; doneAt = System.currentTimeMillis() } }
+    /** deliver 打包元数据时把 GenStats 的阶段耗时带给接口（complete 事件） */
+    fun noteGen(gen: String?) { genInfo = gen }
 
     /** 当前是否由 8081 触发的生成（历史里标成 api） */
     fun isApi(): Boolean = active != null
@@ -148,7 +152,7 @@ object ApiServer {
         catch (e: Exception) { sseError(out, "bad request: ${e.message}"); return }
         if (job.prompt.isBlank()) { sseError(out, "empty prompt"); return }
 
-        active = job; lastFile = null; lastError = null
+        active = job; lastFile = null; lastError = null; doneAt = 0; genInfo = null
         latch = CountDownLatch(1)
         val t0 = System.currentTimeMillis()
         writeHead(out, "text/event-stream; charset=utf-8")
@@ -158,7 +162,7 @@ object ApiServer {
 
         val deadline = System.currentTimeMillis() + 30 * 60 * 1000L
         while (System.currentTimeMillis() < deadline) {
-            if (latch?.await(500, TimeUnit.MILLISECONDS) == true) break
+            if (latch?.await(200, TimeUnit.MILLISECONDS) == true) break
             val total = act.stepsNow.coerceAtLeast(job.steps)
             val step = act.stepNow.coerceAtLeast(0)
             val pct = if (total > 0) (step * 100 / total).coerceIn(0, 99) else 0
@@ -172,18 +176,40 @@ object ApiServer {
         }
         val f = lastFile
         if (f != null && f.isFile) {
-            // LocalDream/HexAnima 的协议：image 是裸 RGB（每像素 3 字节），不是 PNG
+            val jpeg = job.format == "jpeg"
             val bmp = android.graphics.BitmapFactory.decodeFile(f.path)
             if (bmp != null) {
                 val bw = bmp.width; val bh = bmp.height
-                val px = IntArray(bw * bh)
-                bmp.getPixels(px, 0, bw, 0, 0, bw, bh)
-                val rgb = ByteArray(bw * bh * 3)
-                var o = 0
-                for (c in px) { rgb[o++] = (c shr 16).toByte(); rgb[o++] = (c shr 8).toByte(); rgb[o++] = c.toByte() }
-                bmp.recycle()
-                val b64 = Base64.encodeToString(rgb, Base64.NO_WRAP)
-                sse(out, """{"type":"complete","image":"$b64","width":$bw,"height":$bh,"seed":${job.seed ?: 0},"generation_time_ms":${System.currentTimeMillis() - t0}}""")
+                val imgFmt = if (jpeg) ",\"img\":\"jpeg\"" else ""
+                // jpeg：App 直接编码（体积约为 RGB 的 1/10，脚本免逐像素转换）；默认仍是裸 RGB base64（兼容旧脚本）
+                val b64 = if (jpeg) {
+                    val bo = java.io.ByteArrayOutputStream()
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, bo)
+                    bmp.recycle()
+                    Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP)
+                } else {
+                    val px = IntArray(bw * bh)
+                    bmp.getPixels(px, 0, bw, 0, 0, bw, bh)
+                    val rgb = ByteArray(bw * bh * 3)
+                    var o = 0
+                    for (c in px) { rgb[o++] = (c shr 16).toByte(); rgb[o++] = (c shr 8).toByte(); rgb[o++] = c.toByte() }
+                    bmp.recycle()
+                    Base64.encodeToString(rgb, Base64.NO_WRAP)
+                }
+                // 计时到图片写盘完成（noteFile）为止：不含收尾清理、轮询间隔与本次编码传输
+                val tGen = if (doneAt > 0) doneAt - t0 else System.currentTimeMillis() - t0
+                // 阶段耗时（与 App 图片信息面板同口径）：纯模型阶段，供脚本展示
+                val stages = genInfo?.let { g -> runCatching { JSONObject(g) }.getOrNull() }?.let { g ->
+                    buildString {
+                        g.optDouble("seconds", -1.0).takeIf { it >= 0 }?.let { append(",\"app_seconds\":$it") }
+                        g.optDouble("text_encoder_s", -1.0).takeIf { it >= 0 }?.let { append(",\"text_encoder_s\":$it") }
+                        g.optDouble("refiner_s", -1.0).takeIf { it >= 0 }?.let { append(",\"refiner_s\":$it") }
+                        g.optDouble("dit_s", -1.0).takeIf { it >= 0 }?.let { append(",\"dit_s\":$it") }
+                        g.optDouble("vae_s", -1.0).takeIf { it >= 0 }?.let { append(",\"vae_s\":$it") }
+                        g.optInt("prompt_tokens", 0).takeIf { it > 0 }?.let { append(",\"prompt_tokens\":$it") }
+                    }
+                } ?: ""
+                sse(out, """{"type":"complete","image":"$b64","width":$bw,"height":$bh,"seed":${job.seed ?: 0},"generation_time_ms":$tGen$imgFmt$stages}""")
             } else sse(out, """{"type":"error","message":"could not decode the picture"}""")
         } else {
             sse(out, """{"type":"error","message":"${(lastError ?: "no picture").replace("\"", "'")}"}""")
@@ -199,9 +225,15 @@ object ApiServer {
         val w0 = req.optInt("width", 0)
         val h0 = req.optInt("height", 0)
         val size = req.optInt("size", 0)
-        val (dw, dh) = if (size > 0) size to size else {
-            if (act.sizeW > 0 && act.sizeH > 0) act.sizeW to act.sizeH
-            else act.sizeOf(model, act.prefs.getInt("ratio", 0))
+        val (dw, dh) = when {
+            size > 0 -> size to size
+            w0 > 0 && h0 > 0 -> w0 to h0
+            else -> {
+                val ar = req.optString("aspect_ratio", "").trim()
+                if (ar.isNotEmpty()) aspectSize(act, model, ar)
+                else if (act.sizeW > 0 && act.sizeH > 0) act.sizeW to act.sizeH
+                else act.sizeOf(model, act.prefs.getInt("ratio", 0))
+            }
         }
         val w = if (w0 > 0) w0 else dw
         val h = if (h0 > 0) h0 else dh
@@ -215,10 +247,26 @@ object ApiServer {
                 else -> null
             }
         } else act.loraList(model)
+        // 采样器/调度器（可选）：只对这一张生效（不改 App 里的设置）；turbo8/turbo4 仅 MOSS 有效（其余模型会被校验拒绝）
+        val reqSampler = req.optString("sampler", "").trim().takeIf { it.isNotEmpty() }
+        val reqSched = req.optString("scheduler", "").trim().takeIf { it.isNotEmpty() }
         // 关键词自动展开与界面共用同一套函数（对当前模型系列的全部模板生效）；不设长度上限
         val raw = req.optString("prompt", "")
         val expanded = act.expandPromptFor(model, raw)
-        return MainActivity.Job(expanded, steps, seed, w, h, model, loras, raw = raw)
+        return MainActivity.Job(expanded, steps, seed, w, h, model, loras, raw = raw,
+            format = req.optString("format", "rgb").trim().lowercase(), sampler = reqSampler, scheduler = reqSched)
+    }
+
+    /** aspect_ratio "w:h" → (w, h)：App 常用比例直接用 App 自己的档位（sizeOf 已按模型上限处理）；其它按长边 1344、16 的倍数换算 */
+    private fun aspectSize(act: MainActivity, model: String, ar: String): Pair<Int, Int> {
+        val norm = ar.replace("：", ":").replace("×", ":").replace("*", ":").replace("x", ":")
+        val idx = act.RATIOS.indexOfFirst { it.first == norm }
+        if (idx >= 0) return act.sizeOf(model, idx)
+        val m = Regex("^(\\d+)\\s*:\\s*(\\d+)$").find(norm) ?: return act.sizeOf(model, act.prefs.getInt("ratio", 0))
+        val a = m.groupValues[1].toInt(); val b = m.groupValues[2].toInt()
+        if (a <= 0 || b <= 0) return act.sizeOf(model, act.prefs.getInt("ratio", 0))
+        fun r16(v: Double) = (Math.round(v / 16.0) * 16).toInt().coerceAtLeast(256)
+        return if (a >= b) 1344 to r16(1344.0 * b / a) else r16(1344.0 * a / b) to 1344
     }
 
     // ───────────────────────── 工具 ─────────────────────────

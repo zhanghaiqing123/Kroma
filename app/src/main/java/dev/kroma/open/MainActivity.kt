@@ -1242,7 +1242,8 @@ class MainActivity : Activity() {
 
     /** One picture to make. seed null = a random one. */
     data class Job(val prompt: String, val steps: Int, val seed: Long?, val w: Int, val h: Int, val model: String = "krea",
-                   val loras: List<Pair<String, Int>> = emptyList(), val raw: String? = null)
+                   val loras: List<Pair<String, Int>> = emptyList(), val raw: String? = null, val format: String = "rgb",
+                   val sampler: String? = null, val scheduler: String? = null)
 
     internal var loraRefill: (() -> Unit)? = null
 

@@ -1,5 +1,9 @@
 # Changes in this fork
 
+## v0.12.0-hex.18
+
+- **8081 API**: `/generate` accepts optional `format:"jpeg"` (complete event carries an App-encoded JPEG base64, about a tenth of the raw-RGB payload, with `"img":"jpeg"`; the default stays raw RGB), optional `aspect_ratio:"w:h"` (the App's own ratio presets for the seven common ones, long side 1344 for the rest) and optional `sampler`/`scheduler` (written into the model's advanced settings, same as the node graph: effective with extended mode on, model defaults otherwise; turbo samplers are MOSS-only). The complete event now also carries the stage times the picture info shows (`app_seconds`, `text_encoder_s`, `refiner_s`, `dit_s`, `vae_s`, `prompt_tokens`), `generation_time_ms` is measured to the moment the picture is written (no engine cleanup, no poll offset), and the progress poll runs at 200 ms.
+
 ## v0.12.0-hex.17
 
 - **MOSS LoRA import fixed**: the first import of a MOSS LoRA whose name contains "step" failed with "Only the original thread that created a view hierarchy can touch its views" whenever the extended drawer's refill callback was registered — the auto sampler switch (euler/normal) refreshed UI from the import's background thread, the exception was caught as a conversion failure and the freshly converted folder deleted. The refill now runs on the main thread. A failed conversion of a pending ("to convert") entry also deleted the entry together with its raw file; the raw file is now put back with its pending flag, so the entry stays and can simply be retried, and the pending flag / raw file are only cleared when the conversion really succeeded.

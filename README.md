@@ -1,9 +1,9 @@
 
 > # 欢迎上游仓库Pixfanthav/Metheus随意使用、同步、搬运、修改并使用我的一切代码和功能
 
-> # ⚠️ 这是 Kroma 的个人 fork，不是上游项目
+> # ⚠️ 这是 https://github.com/Pixfanthav/Metheus 的个人 fork，不是上游项目
 >
-> **本仓库所有核心功能、模型、推理引擎都来自上游 [Pixfanthav/Kroma](https://github.com/Pixfanthav/Kroma)。**
+> **本仓库所有核心功能、模型、推理引擎都来自上游 [Pixfanthav/Metheus](https://github.com/Pixfanthav/Metheus)。**
 > 这里只针对个人自用的场景做了一些功能适配（本地 8081 接口、翻译增强、历史图片、保活等），
 > **没有考虑所有用户的使用体验，也不保证兼容所有机型。**
 >
@@ -12,7 +12,7 @@
 >
 > ---
 >
-> # The upstream repository Pixfanthav/Kroma is welcome to freely use, synchronize, port, modify, and incorporate any of my code and features.
+> # The upstream repository Pixfanthav/Metheus is welcome to freely use, synchronize, port, modify, and incorporate any of my code and features.
 > # ⚠️ This is a personal fork, not the upstream project
 >
 > **All the core features, models and the NPU engine come from upstream [Pixfanthav/Metheus](https://github.com/Pixfanthav/Metheus).**
@@ -20,7 +20,7 @@
 > a picture history, keep-alive). **It is not tuned for everybody and not tested on every phone.**
 >
 > **Please star the upstream repository:**
-> **https://github.com/Pixfanthav/Kroma**
+> **https://github.com/Pixfanthav/Metheus**
 
 **English** | [한국어](README.ko.md)
 

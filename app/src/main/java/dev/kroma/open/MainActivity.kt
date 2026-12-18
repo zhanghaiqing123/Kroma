@@ -912,6 +912,36 @@ class MainActivity : Activity() {
             if (want) { val (w, h) = curSize(sizeModel, ratioIdx); keepRatio(w, h) }
             refresh(); want
         }.view
+        // 提示词比例识别：分辨率和（长宽相加）+ 开关。开关关着时完全不参与（原有逻辑原样）
+        val sumTv = note("").apply { width = px(120); gravity = Gravity.END }
+        val sumSb = SeekBar(this).apply {
+            max = (PromptRatio.SUM_MAX - PromptRatio.SUM_MIN) / 64; isFocusable = false
+            progressTintList = android.content.res.ColorStateList.valueOf(ACCENT); thumbTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+            progress = ((promptRatioSum() - PromptRatio.SUM_MIN) / 64).coerceIn(0, max)
+        }
+        // 标题带说明：「分辨率和(提示词无比例时不生效)」，与数值同行
+        val sumLabel = note(tr(R.string.resolution_sum), 13f)
+        val sumRow = line(sumLabel, sumTv)
+        fun promptSumLabel() {
+            val v = PromptRatio.SUM_MIN + sumSb.progress * 64
+            sumTv.text = "$v"
+            prefs.edit().putInt("prompt_ratio_sum", v).apply()
+        }
+        // 开关关着时隐藏整行（标题+说明+数值）与滑块，打开才显示
+        fun ratioSumVisible(show: Boolean) {
+            sumRow.visibility = if (show) View.VISIBLE else View.GONE
+            sumSb.visibility = if (show) View.VISIBLE else View.GONE
+        }
+        val ratioSw = toggle(tr(R.string.prompt_ratio_recognition), promptRatioOn()) { want ->
+            prefs.edit().putBoolean("prompt_ratio_on", want).apply()
+            ratioSumVisible(want); promptSumLabel(); want
+        }.view
+        sumSb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(b: SeekBar?, v: Int, u: Boolean) { if (!u) return; promptSumLabel() }
+            override fun onStartTrackingTouch(b: SeekBar?) {}
+            override fun onStopTrackingTouch(b: SeekBar?) {} })
+        promptSumLabel()
+        ratioSumVisible(promptRatioOn())
         syncSizeBars(); refresh()
         // the model: one button, the model and its version ("Krea 2 · Turbo"); a tap picks the model, then the version when it has
         // more than one. In extended mode a fine-tune brought in is one of the versions, and named in place of the built-in one.
@@ -1029,7 +1059,12 @@ class MainActivity : Activity() {
             val ratioName = if (ratioAt() in RATIOS.indices) RATIOS[ratioAt()].first else "custom"
             prefs.edit().putString(promptKey(model.id), styleRaw).putString("lyrics", lyrics).putInt("steps", steps()).putString("ratio_name", ratioName).putString("model", model.id).apply()
             prefs.edit().putInt(stepsKey(model.id), steps()).apply(); saveSizeMem(model.id, ratioName, sizeW, sizeH)
-            val (w, h) = curSize(model.id, ratioAt())
+            var (w, h) = curSize(model.id, ratioAt())
+            // 提示词里的比例（原文，不含关键词展开）：识别开着时按它算这次的宽高，不写回保存的比例设置
+            promptRatioSize(model.id, styleRaw, null)?.let { p ->
+                w = p.first; h = p.second
+                Logs.add("prompt ratio: ${p.first}x${p.second} (from the prompt)")
+            }
             if (model.id == "anima" && !AnimaGen.accepts(File(models.root, "anima_bundle"), w, h)) { status(tr(R.string.ratio_not_available, model.name)); return@primary }
             val seed0 = seedEt.text.toString().toLongOrNull()
             generate(List(count) { Job(prompt, steps(), seed0?.plus(it), w, h, model.id, loraList(model.id), raw = styleRaw) })
@@ -1123,6 +1158,9 @@ class MainActivity : Activity() {
             stepsTv.visibility = v; stepsSb.visibility = v; ratioLine.visibility = v; ratioRow.visibility = v; lockSw.visibility = v
             sizeSb.visibility = if (on || !sizeScalable(modelId)) View.GONE else View.VISIBLE
             sizeSbH.visibility = if (locked) View.GONE else sizeSb.visibility
+            // 提示词比例识别的一组：跟尺寸卡一起（在扩展模式与歌曲模式下隐藏）
+            ratioSw.visibility = v
+            ratioSumVisible(if (on) false else promptRatioOn())
             // a song has no picture to save, share, enlarge or start from, nor settings to read from one
             img.visibility = v; saveRow.visibility = v; upRow.visibility = v; fromPicture.visibility = v
             countLabel.text = if (on) tr(R.string.songs) else tr(R.string.pictures)
@@ -1165,7 +1203,7 @@ class MainActivity : Activity() {
                 // v10 布局（回退 UI）：模型 + 提示词 + 翻译 + 负面
                 card(*listOfNotNull(modelRow, songTitleBox, promptArea, lyricsBox, translationCard(), negBox).toTypedArray()),
                 // 参数（单列，v10 原样）
-                card(stepsTv, stepsSb, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, loraBtn!!, startModeRow!!, imgStartBtn!!, startThumbs!!, keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!,
+                card(stepsTv, stepsSb, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, sumRow, sumSb, ratioSw, loraBtn!!, startModeRow!!, imgStartBtn!!, startThumbs!!, keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!,
                     line(field(seedEt), seedBtn), countRow, fromPicture, yueLenBtn!!),
                 // 生成按钮在底部固定栏
                 memTv, statusTv, tempTv, bar, songBox, grid, img, lockTv, askTv, reportTv!!, pager, saveRow, upRow, saveAllBtn,

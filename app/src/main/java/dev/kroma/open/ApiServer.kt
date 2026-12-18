@@ -225,7 +225,11 @@ object ApiServer {
         val w0 = req.optInt("width", 0)
         val h0 = req.optInt("height", 0)
         val size = req.optInt("size", 0)
+        // 提示词比例识别开着、提示词（原文）里有白名单比例时：它 > 接口的 aspect_ratio > 原有比例设置
+        val rawPrompt = req.optString("prompt", "")
+        val promptSize = act.apiPromptRatio(model, rawPrompt, req)
         val (dw, dh) = when {
+            promptSize != null -> promptSize
             size > 0 -> size to size
             w0 > 0 && h0 > 0 -> w0 to h0
             else -> {
@@ -251,7 +255,7 @@ object ApiServer {
         val reqSampler = req.optString("sampler", "").trim().takeIf { it.isNotEmpty() }
         val reqSched = req.optString("scheduler", "").trim().takeIf { it.isNotEmpty() }
         // 关键词自动展开与界面共用同一套函数（对当前模型系列的全部模板生效）；不设长度上限
-        val raw = req.optString("prompt", "")
+        val raw = rawPrompt
         val expanded = act.expandPromptFor(model, raw)
         return MainActivity.Job(expanded, steps, seed, w, h, model, loras, raw = raw,
             format = req.optString("format", "rgb").trim().lowercase(), sampler = reqSampler, scheduler = reqSched)

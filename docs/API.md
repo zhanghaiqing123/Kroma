@@ -35,9 +35,10 @@ http://127.0.0.1:8081
 ```json
 {
   "status": "ok",
-  "app": "Kroma",
-  "version": "0.11.0-hex.23",
+  "app": "Metheus-Qing",
+  "version": "0.12.0-hex.19",
   "port": 8081,
+  "lan": false,
   "activity": true,
   "busy": false,
   "generating": false
@@ -66,10 +67,27 @@ http://127.0.0.1:8081
 | `seed` | long | 不传随机 |
 | `width` + `height` | int | 同时给才生效；不传用 App 当前尺寸 |
 | `size` | int | 正方形边长（256–2048） |
-| `model` | string | `krea` / `anima` / `moss` / `klein` / `klein9` / `sdxl`；不传用 App 当前模型 |
+| `model` | string | `krea` / `anima` / `moss` / `klein` / `klein9` / `zimage` / `sdxl`；不传用 App 当前模型 |
 | `loras` | array | 可选。`["名"]`（强度 100）或 `[{"name":"名","pct":80}]`；**不传则继承 App 当前加载的 LoRA** |
+| `aspect_ratio` | string | 如 `"9:16"`；App 的七个常用比例用其档位尺寸，其它按长边 1344、16 的倍数换算 |
+| `sampler` / `scheduler` | string | **只对本次生效**（不改 App 设置）。sampler：`turbo8`/`turbo4`（仅 MOSS）、`er_sde`、`euler`、`euler_ancestral`、`dpmpp_2m`、`dpmpp_2m_sde`、`res_multistep`、`uni_pc`；scheduler：`simple`、`karras`、`linear`、`exponential`、`normal`、`sgm_uniform`、`beta`。写错忽略 |
+| `resolution_sum` | int | 1024–4096、64 的倍数；App 端会再校验。见下面的「提示词比例识别」 |
+| `format` | string | `"jpeg"` = complete 的 `image` 是 JPEG base64（并带 `"img":"jpeg"`）；不传 = 裸 RGB base64（旧行为） |
+
+尺寸写法优先级：**提示词里的比例**（需 App 端开关，见下）> `width`+`height` > `aspect_ratio` > `size` > App 当前分辨率。
 
 **极简**：只给 `prompt`，其余全部继承 App 当前设置。
+
+### 提示词比例识别与 `resolution_sum`
+
+App 尺寸卡里有 **「按提示词里的比例出图」开关**（默认关）与 **「分辨率和」滑块**（1024–4096，默认 2048）。
+
+- 开关**关闭**（默认）：提示词里的比例、请求里的 `resolution_sum` 都**不生效**，一切按原有逻辑。
+- 开关**打开**：从提示词（原文）里找比例，只认白名单 `1:1、1:2、2:1、2:3、3:2、3:4、4:3、4:5、5:4、9:16、16:9、21:9、9:21`，写法支持 `:` `：` `比`（两侧可空格）；多个取最后一个；`12:30` 这类时间/日期不认。
+  - 有比例：本次宽高 = 该比例 + 分辨率和算出（宽高 64 的倍数、比例优先、和允许最多多 128）。2048+9:16 → 768×1344，3072+16:9 → 1984×1152。
+  - 分辨率和优先级：请求的 `resolution_sum`（有效时）> App 滑块 > 2048。
+  - 比例优先级：**提示词比例 > 请求的 `aspect_ratio` > App 当前比例**。只对这张图生效，不改 App 保存的设置。
+  - 宽高仍会过模型上限（单边 ≤2048、面积 cap、SDXL 适配等），以响应里的为准。
 
 示例：
 
@@ -92,11 +110,14 @@ curl -N -s -X POST http://127.0.0.1:8081/generate \
 ### complete
 
 ```json
-{"type":"complete","image":"<base64>","width":1024,"height":1024,"seed":123456,"generation_time_ms":24200}
+{"type":"complete","image":"<base64>","width":768,"height":1344,"seed":123456,
+ "generation_time_ms":26017,"img":"jpeg","app_seconds":19.3,
+ "text_encoder_s":7.4,"refiner_s":0.5,"dit_s":8.5,"vae_s":2.8,"prompt_tokens":24}
 ```
 
-**`image` 是裸 RGB**：每像素 3 字节，逐行排列，无 alpha、无行填充。
-1024×1024 对应 base64 长度约 4,194,304 字符。
+- **`image` 默认是裸 RGB**：每像素 3 字节，逐行排列，无 alpha、无行填充。1024×1024 对应 base64 长度约 4,194,304 字符。
+- 请求带 `"format":"jpeg"` 时 `image` 是 JPEG 的 base64（小约 10 倍），并带 `"img":"jpeg"`。
+- `generation_time_ms` 计到**图片写盘完成**；`app_seconds` / `text_encoder_s` / `refiner_s` / `dit_s` / `vae_s` / `prompt_tokens` 是与 App 图片信息面板同口径的阶段耗时（`hex.18+`）。
 
 ### error
 

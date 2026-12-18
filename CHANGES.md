@@ -1,5 +1,12 @@
 # Changes in this fork
 
+## v0.12.0-hex.19
+
+- **Prompt ratio recognition**: a new "Resolution sum" slider (1024–4096, in 64s) and a "Follow the ratio in the prompt" switch below the size sliders. When the switch is on and the prompt (the user's own text, not the keyword-expanded one) holds a whitelisted ratio (1:1, 1:2, 2:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9, 9:21, written with `:`, `：` or `比`, spaces allowed), that picture is made in that shape: the width and the height are multiples of 64, the ratio comes first, the resolution sum only guides the size (the sum may differ by up to 128). The last valid ratio in the prompt wins; numbers outside the whitelist (times like 12:30, dates) are ignored. The result is used for that one picture only and never written into the saved ratio settings, and it goes through the model's own limits (fitArea/sizeCap, SDXL's sdxlFit, Anima's token budget).
+- **8081 API**: the request may carry `resolution_sum` (1024–4096, a multiple of 64; validated on the app side again); with the app's switch on, a ratio in the prompt wins over the request's `aspect_ratio`, which in turn wins over the app's own ratio setting. With the switch off, nothing changes.
+- The local generation script (v7.9) has the matching "resolution sum" slider and a switch; when the switch is on it sends `resolution_sum`, when off it sends nothing.
+- The computed width and height never exceed 2048 per side (the size sliders' limit and the engine's): a large resolution sum is scaled down keeping the ratio, so the picture is still made. Its header version marker now matches its version again.
+
 ## v0.12.0-hex.18
 
 - **8081 API**: `/generate` accepts optional `format:"jpeg"` (complete event carries an App-encoded JPEG base64, about a tenth of the raw-RGB payload, with `"img":"jpeg"`; the default stays raw RGB), optional `aspect_ratio:"w:h"` (the App's own ratio presets for the seven common ones, long side 1344 for the rest) and optional `sampler`/`scheduler` (written into the model's advanced settings, same as the node graph: effective with extended mode on, model defaults otherwise; turbo samplers are MOSS-only). The complete event now also carries the stage times the picture info shows (`app_seconds`, `text_encoder_s`, `refiner_s`, `dit_s`, `vae_s`, `prompt_tokens`), `generation_time_ms` is measured to the moment the picture is written (no engine cleanup, no poll offset), and the progress poll runs at 200 ms.

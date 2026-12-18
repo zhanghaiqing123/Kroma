@@ -730,4 +730,7 @@
     <string name="ptpl_f_footer">Footer keyword</string>
     <string name="ptpl_f_global">Total keyword</string>
     <string name="ptpl_too_long">The expanded prompt is too long for this model: %1$d tokens, limit %2$d. Nothing was sent; shorten the prompt or the keywords.</string>
+    <string name="resolution_sum">"Resolution sum (no effect when the prompt has no ratio)"</string>
+    <string name="prompt_ratio_recognition">"Follow the ratio in the prompt"</string>
+    <string name="prompt_ratio_hint">"The ratio comes from the prompt: without one in the prompt, this does nothing."</string>
 </resources>

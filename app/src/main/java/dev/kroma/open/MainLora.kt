@@ -79,7 +79,9 @@ internal fun MainActivity.mossStepLoraAuto(model: String, d: File) {
     if (!hit) return
     setMossEulerNormal()
     Logs.add("moss step lora mounted: sampler euler / scheduler normal (${d.name})")
-    extRefill?.invoke()
+    // importLora 在后台线程调到这里：extRefill 是 extendedDrawer 的 fill（动视图），必须回主线程，
+    // 否则 CalledFromWrongThreadException 会把已经转换成功的 LoRA 当失败删掉
+    runOnUiThread { extRefill?.invoke() }
 }
 
 /** 第 12 项扩展：切到 MOSS 模型时也检测——只要挂着带 step 的加速 LoRA，同样把采样器/调度器换成 euler/normal */
@@ -609,9 +611,13 @@ internal fun MainActivity.askConvertPending(d: File, promptEt: EditText?) {
                 try {
                     // importLora 会清空重建 out 目录并重写 info.json，所以 raw 先复制到 cache 再转，完成后清 pending 标记
                     val tmp = File(cacheDir, "lora_in.safetensors"); raw.copyTo(tmp, overwrite = true)
-                    val msg = importLora(name, page = page, words = words, fetch = { _ -> }, progress = { s -> bd.text(s) })
-                    runCatching { loraSetPending(d, false) }   // info.json 已被 importLora 重写，此调用写回 pending=false（新 info 默认无此键，写 false 即可清除语义）
-                    runCatching { File(d, "raw.safetensors").delete() }
+                    val msg = importLora(name, page = page, words = words, fetch = { _ -> }, progress = { s -> bd.text(s) }, keepRawOnFail = true)
+                    // 只有转换真的成功（目录在、info 已无 pending 标记）才清标记删 raw；
+                    // 失败时 importLora 已把 raw 放回原位，条目保留、可重试
+                    if (d.isDirectory && !loraPending(d)) {
+                        runCatching { loraSetPending(d, false) }
+                        runCatching { File(d, "raw.safetensors").delete() }
+                    }
                     bd.dismiss()
                     runOnUiThread { android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show() }
                 } catch (e: Throwable) {
@@ -625,7 +631,7 @@ internal fun MainActivity.askConvertPending(d: File, promptEt: EditText?) {
 
 /** Brings one LoRA file in, on the calling thread: [fetch] puts it in the cache, then it is converted and selected.
  *  [progress] gets the stage text; returns the final message (or the failure's). */
-internal fun MainActivity.importLora(name: String, page: String? = null, words: List<String> = emptyList(), fetch: (File) -> Unit, progress: ((String) -> Unit)? = null): String {
+internal fun MainActivity.importLora(name: String, page: String? = null, words: List<String> = emptyList(), fetch: (File) -> Unit, progress: ((String) -> Unit)? = null, keepRawOnFail: Boolean = false): String {
     val tmp = File(cacheDir, "lora_in.safetensors")
     var made: File? = null   // the LoRA's folder once conversion starts: a failure removes it, or it showed up as a LoRA
     var targetModel: String? = null
@@ -675,6 +681,16 @@ internal fun MainActivity.importLora(name: String, page: String? = null, words: 
         status(result)
     } catch (e: Throwable) {
         made?.deleteRecursively()
+        // 待转换重试流：开转时的 out.deleteRecursively() 把 raw.safetensors 一并删了（内容已复制到缓存 tmp）。
+        // 失败时把源文件放回原位、恢复“待转换”标记：条目还在，用户直接再点一次即可，不用重新下载/重选
+        if (keepRawOnFail && targetModel != null && tmp.isFile) runCatching {
+            val d = File(loraRoot(targetModel), name); d.mkdirs()
+            tmp.copyTo(File(d, "raw.safetensors"), overwrite = true)
+            val o = loraInfo(d).put("pending_convert", true)
+            page?.let { o.put("page", it) }
+            if (words.isNotEmpty() && o.optJSONArray("triggers") == null) o.put("triggers", org.json.JSONArray(words)).put("triggers_from", "civitai")
+            File(d, "info.json").writeText(o.toString())
+        }
         val diag = if (tmp.isFile) " · ${LoraImport.diagnose(tmp, targetModel)}" else ""
         Logs.add("lora convert failed: ${e.message}$diag")
         result = tr(R.string.failed) + when (e.message) {

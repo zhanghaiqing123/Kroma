@@ -1,5 +1,9 @@
 # Changes in this fork
 
+## v0.12.0-hex.17
+
+- **MOSS LoRA import fixed**: the first import of a MOSS LoRA whose name contains "step" failed with "Only the original thread that created a view hierarchy can touch its views" whenever the extended drawer's refill callback was registered — the auto sampler switch (euler/normal) refreshed UI from the import's background thread, the exception was caught as a conversion failure and the freshly converted folder deleted. The refill now runs on the main thread. A failed conversion of a pending ("to convert") entry also deleted the entry together with its raw file; the raw file is now put back with its pending flag, so the entry stays and can simply be retried, and the pending flag / raw file are only cleared when the conversion really succeeded.
+
 ## v0.12.0-hex.16
 
 - **Prompt template row**: now a single segmented group (template name 50 %, Configure 25 %, Inject 25 %) with one rounded background and thin dividers; shorter (32 dp) and the name is centred; the two side segments are narrower.

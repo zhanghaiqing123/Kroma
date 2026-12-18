@@ -1,5 +1,5 @@
 
-> # 欢迎上游仓库Pixfanthav/Kroma随意使用、同步、搬运、修改并使用我的一切代码和功能
+> # 欢迎上游仓库Pixfanthav/Metheus随意使用、同步、搬运、修改并使用我的一切代码和功能
 
 > # ⚠️ 这是 Kroma 的个人 fork，不是上游项目
 >
@@ -8,7 +8,7 @@
 > **没有考虑所有用户的使用体验，也不保证兼容所有机型。**
 >
 > **如果这个项目对你有帮助，请去上游仓库点 Star：**
-> **https://github.com/Pixfanthav/Kroma**
+> **https://github.com/Pixfanthav/Metheus**
 >
 > ---
 >

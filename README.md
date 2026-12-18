@@ -15,7 +15,7 @@
 > # The upstream repository Pixfanthav/Kroma is welcome to freely use, synchronize, port, modify, and incorporate any of my code and features.
 > # ⚠️ This is a personal fork, not the upstream project
 >
-> **All the core features, models and the NPU engine come from upstream [Pixfanthav/Kroma](https://github.com/Pixfanthav/Kroma).**
+> **All the core features, models and the NPU engine come from upstream [Pixfanthav/Metheus](https://github.com/Pixfanthav/Metheus).**
 > This fork only adapts a few things for the author's own use (a local 8081 API, extra translation options,
 > a picture history, keep-alive). **It is not tuned for everybody and not tested on every phone.**
 >

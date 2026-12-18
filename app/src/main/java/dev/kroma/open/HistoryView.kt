@@ -323,7 +323,10 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit) {
 
 internal fun historyInfo(m: JSONObject): String {
     val out = ArrayList<String>()
+    // 与主页预览一致：完整模型名 + 模型类型 + 微调名
     m.optString("model").takeIf { it.isNotEmpty() }?.let { out.add(it) }
+    m.optString("model_family").takeIf { it.isNotEmpty() && it != m.optString("model") }?.let { out.add("模型类型：$it") }
+    m.optString("finetune").takeIf { it.isNotEmpty() }?.let { out.add(tr(R.string.info_finetune_s).format(it)) }
     val uw = m.optInt("upscaled_from_w", 0); val uh = m.optInt("upscaled_from_h", 0)
     if (uw > 0) {
         out.add("原始分辨率：${uw}×${uh}")

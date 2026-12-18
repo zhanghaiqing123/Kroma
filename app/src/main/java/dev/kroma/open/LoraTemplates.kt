@@ -26,7 +26,7 @@ internal class LoraTpl(val id: String, var name: String, val items: MutableList<
 
 private const val TPL_KEY = "lora_tpl_"
 private const val TPL_ON_KEY = "lora_tpl_on_"
-private val STEP_RE = Regex("(?i)step")
+private val STEP_RE = Regex("(?i)[348][-_]?step")
 
 /** the model kind a set of templates belongs to: every Anima model shares its templates, every MOSS-Image model its own, ... */
 internal fun loraSeries(model: String): String =
@@ -72,12 +72,9 @@ internal fun MainActivity.tplSetDeployed(series: String, ids: Collection<String>
     prefs.edit().putString(TPL_ON_KEY + series, a.toString()).apply()
 }
 
-/** a step accelerator LoRA: the name, or the title of the LoRA on the phone, has "step" in it -- the rule the MOSS step check uses */
-internal fun MainActivity.loraIsStep(model: String, name: String): Boolean {
-    if (STEP_RE.containsMatchIn(name)) return true
-    val d = File(loraRoot(model), name)
-    return d.isDirectory && runCatching { STEP_RE.containsMatchIn(loraTitle(d)) }.getOrDefault(false)
-}
+/** a step accelerator LoRA (3step / 4step / 8step): shared with the MOSS auto sampler switch — see isStepLora.
+ *  Light/style LoRAs whose names carry a training step count ("step2500") are NOT accelerators. */
+internal fun MainActivity.loraIsStep(model: String, name: String): Boolean = isStepLora(model, name)
 
 /** present on the phone and converted: what a template can mount (a still-converting download is not) */
 internal fun MainActivity.loraDeployable(model: String, name: String): Boolean {
@@ -364,19 +361,49 @@ internal fun MainActivity.loraTemplateEditor(id: String, promptEt: EditText?, af
         val cand = loras(model).filter { it.name !in have && !loraIsStep(model, it.name) && !loraPending(it) }
         if (cand.isEmpty()) { android.widget.Toast.makeText(this, tr(R.string.lora_tpl_add_none), android.widget.Toast.LENGTH_LONG).show(); return@button }
         lateinit var d: AlertDialog
-        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (c in cand) rows.addView(TextView(this).apply {
-            text = tplItemName(model, c.name); textSize = 15f; setTextColor(INK)
-            setPadding(px(14), px(13), px(14), px(13)); maxLines = Int.MAX_VALUE; ellipsize = null
-            background = round(FIELD, 12)
-            setOnClickListener {
-                val pct = loraList(model).firstOrNull { it.first == c.name }?.second ?: loraRememberedPct(model, c.name)
-                update { tt -> tt.items.add(c.name to pct) }
-                d.dismiss(); fill()
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val search = field(EditText(this).apply { hint = tr(R.string.search); setSingleLine() })
+        val folded = HashSet<String>()
+        fun fillList() {
+            list.removeAllViews()
+            val q = search.text.toString().trim().lowercase()
+            fun matches(c: File) = q.isEmpty() || c.name.lowercase().contains(q) || loraTitle(c).lowercase().contains(q) ||
+                loraInfo(c).let { o -> o.optString("title").lowercase().contains(q) || o.optString("tag").lowercase().contains(q) || o.optString("note").lowercase().contains(q) }
+            fun add(v: View, gap: Boolean = true) = list.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (gap) topMargin = px(6) })
+            fun row(c: File) = TextView(this).apply {
+                text = tplItemName(model, c.name); textSize = 15f; setTextColor(INK)
+                setPadding(px(14), px(13), px(14), px(13)); maxLines = Int.MAX_VALUE; ellipsize = null
+                background = round(FIELD, 12)
+                setOnClickListener {
+                    val pct = loraList(model).firstOrNull { it.first == c.name }?.second ?: loraRememberedPct(model, c.name)
+                    update { tt -> tt.items.add(c.name to pct) }
+                    d.dismiss(); fill()
+                }
             }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(6) })
+            // 与 LoRA 页一致：按 ⓘ 里的分类分组（未分类在最后），组头可折叠；搜索时只列匹配的
+            val rest = cand.filter { matches(it) }
+            if (rest.isEmpty()) { add(note(tr(R.string.lora_tpl_add_none)), false); return }
+            if (q.isNotEmpty()) { rest.sortedBy { loraTitle(it).lowercase() }.forEach { add(row(it)) }; return }
+            val groups = rest.groupBy { loraTag(it) }
+            val un = groups[tr(R.string.not_sorted)] ?: emptyList()
+            for ((g, items) in (groups - tr(R.string.not_sorted)).toSortedMap().mapValues { e -> e.value.sortedBy { loraTitle(it).lowercase() } } + (if (un.isEmpty()) emptyList() else listOf(tr(R.string.not_sorted) to un.sortedBy { loraTitle(it).lowercase() }))) {
+                val shut = g in folded
+                add(TextView(this).apply {
+                    text = (if (shut) "▸  " else "▾  ") + g + "   " + items.size
+                    textSize = 14f; setTextColor(MUTED); setPadding(px(10), px(10), px(10), px(10))
+                    setOnClickListener { if (shut) folded.remove(g) else folded.add(g); fillList() }
+                }, false)
+                if (!shut) items.forEach { add(row(it)) }
+            }
+        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(c: CharSequence?, x: Int, y: Int, z: Int) {}
+            override fun onTextChanged(c: CharSequence?, x: Int, y: Int, z: Int) {}
+            override fun afterTextChanged(e: Editable?) = fillList()
+        })
+        fillList()
         d = AlertDialog.Builder(this)
-            .setView(ScrollView(this).apply { addView(column(text(tr(R.string.lora_tpl_add), 20f, true), rows)) })
+            .setView(ScrollView(this).apply { addView(column(text(tr(R.string.lora_tpl_add), 20f, true), search, list)) })
             .setNegativeButton(tr(R.string.cancel), null).show()
         tplStyle(d)
     }

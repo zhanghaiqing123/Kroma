@@ -71,12 +71,24 @@ internal fun MainActivity.setLoraList(model: String, v: List<Pair<String, Int>>)
 
 internal fun MainActivity.loraOf(model: String) = loraList(model).firstOrNull()?.let { File(loraRoot(model), it.first) }?.takeIf { it.isDirectory }
 
-/** 第 12 项：MOSS 挂载名字带 "step" 的加速 LoRA（4-step / 8-step / 4step …）时，采样器/调度器自动切到 euler/normal。
+/** 加速 LoRA 的判定：名字或 ⓘ 自设标签里带 3step / 4step / 8step（含 3-step 等连字符写法）才算。
+ *  光影/风格 LoRA 名字里的 "step2500" 这种训练步数不算——它不是加速 LoRA，不能被排除出模板候选、
+ *  也不该触发采样器/调度器自动切换。 */
+internal fun MainActivity.isStepLora(model: String, name: String): Boolean {
+    if (model != "moss") return false
+    val d = File(loraRoot(model), name)
+    val re = Regex("(?i)[348][-_]?step")
+    if (re.containsMatchIn(name)) return true
+    if (!d.isDirectory) return false
+    val label = runCatching { loraInfo(d).optString("label") }.getOrDefault("")
+    return label.isNotBlank() && re.containsMatchIn(label)
+}
+
+/** 第 12 项：MOSS 挂载加速 LoRA（3step / 4step / 8step）时，采样器/调度器自动切到 euler/normal。
  *  只在挂载的那一下做，不干扰之后用户自己改。 */
 internal fun MainActivity.mossStepLoraAuto(model: String, d: File) {
     if (model != "moss") return
-    val hit = Regex("(?i)step").containsMatchIn(d.name) || Regex("(?i)step").containsMatchIn(loraTitle(d))
-    if (!hit) return
+    if (!isStepLora(model, d.name)) return
     setMossEulerNormal()
     Logs.add("moss step lora mounted: sampler euler / scheduler normal (${d.name})")
     // importLora 在后台线程调到这里：extRefill 是 extendedDrawer 的 fill（动视图），必须回主线程，
@@ -84,12 +96,10 @@ internal fun MainActivity.mossStepLoraAuto(model: String, d: File) {
     runOnUiThread { extRefill?.invoke() }
 }
 
-/** 第 12 项扩展：切到 MOSS 模型时也检测——只要挂着带 step 的加速 LoRA，同样把采样器/调度器换成 euler/normal */
+/** 第 12 项扩展：切到 MOSS 模型时也检测——只要挂着加速 LoRA（3step/4step/8step），同样把采样器/调度器换成 euler/normal */
 internal fun MainActivity.mossStepLoraOnSwitch(model: String) {
     if (model != "moss") return
-    val hit = loraList("moss").any { (n, _) ->
-        Regex("(?i)step").containsMatchIn(n) ||
-            runCatching { Regex("(?i)step").containsMatchIn(loraTitle(File(loraRoot("moss"), n))) }.getOrDefault(false) }
+    val hit = loraList("moss").any { (n, _) -> isStepLora(model, n) }
     if (!hit) return
     setMossEulerNormal()
     Logs.add("moss switch with step lora: sampler euler / scheduler normal")

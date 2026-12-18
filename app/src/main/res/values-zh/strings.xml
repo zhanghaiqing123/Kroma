@@ -726,7 +726,7 @@
     <string name="ptpl_f_footer">尾部注入关键词</string>
     <string name="ptpl_f_global">总注入关键词</string>
     <string name="ptpl_too_long">展开后的提示词超出模型长度限制：%1$d tokens，上限 %2$d。未发送，请删减提示词或关键词。</string>
-    <string name="resolution_sum">"分辨率和(提示词无比例时不生效)"</string>
+    <string name="resolution_sum">"分辨率和"</string>
     <string name="prompt_ratio_recognition">"按提示词里的比例出图"</string>
     <string name="prompt_ratio_hint">"比例取自提示词：提示词里没有比例时，这一项不生效。"</string>
 </resources>

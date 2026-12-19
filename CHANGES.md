@@ -1,5 +1,17 @@
 # Changes in this fork
 
+## v0.12.0-hex.21
+
+- **对话式生成**（新入口，主页顶栏「对话」）：一个接云端 LLM 的聊天页。
+  - **LLM 配置**：直接共用翻译模块的云端设置（Base URL / Key / 模型 / 额外 JSON）；对话温度与最大 tokens 独立设置。
+  - **系统预设**：多套可新建/编辑/删除/选用；发送时作为 system 消息。
+  - **$ 变量**：`$0`=本次用户输入，`$1`=上一轮完整对话，`$2`=更早的历史（`$2` 用默认轮数，`$2=8` 带 8 轮，`$2=0` 不带）；`$名字` / `${名字}` 为全局变量（可在页内管理）；`$$`=字面 $；未定义原样保留；单次扫描不递归。**是否带历史完全由 $2 决定**（不再自动携带）。
+  - **生成卡片**：助手回复里 `<lora_img>…</lora_img>`（标签名可配）渲染成卡片，点「生成」按**主界面当前模型与设置**出图（含关键词模板展开、提示词比例识别），卡片内进度条，完成后显示缩略图。
+  - **图片附件**（需在配置里开「发送图片（视觉）」，软件不做模型能力判断）：来源 = 最近一次生成的图片 / 历史图片 / 手机相册；压缩为 JPEG 随对话发送（OpenAI content 数组格式）。
+  - **Token 估算**：输入时防抖显示「≈N tokens」（Qwen 分词器估算，图片每张约按 300 计）。
+  - **会话**：本地 JSON 存储，默认保留最近 5 个（可配 1–50）；新建/切换/删除；消息长按复制全文；输入框下方显示估算。
+- 依赖：云端对话走 OpenAI 兼容的 `/chat/completions`；视觉图片以 base64 data URL 发送。
+
 ## v0.12.0-hex.20
 
 - **History album**: the multi-select "ZIP" button is now **Save** — it exports the selected pictures to the phone's gallery (`Pictures/Kroma`), same path as the single-picture Save, and says how many were saved. (Sharing still zips.)

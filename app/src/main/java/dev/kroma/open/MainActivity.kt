@@ -58,6 +58,7 @@ class MainActivity : Activity() {
     @Volatile internal var stepNow = -1
     @Volatile internal var stepsNow = 0
     internal var runPromptRaw: String? = null       // the prompt as typed before keyword expansion (metadata prompt_raw)
+    internal var onChatImagePicked: ((android.net.Uri) -> Unit)? = null   // 对话页附件：相册选图回调（页开着才有）
     internal var promptRecount: (() -> Unit)? = null // 模板/开关变化后让主页重新统计提示词长度
     /** 界面上步数滑块的实时值（API 极简模式读它，而不是滞后的 prefs） */
     @Volatile internal var stepsUi = 8
@@ -1183,6 +1184,7 @@ class MainActivity : Activity() {
                         bottomMargin = (title.paint.fontMetrics.descent + title.paddingBottom - b.plateBelow()).toInt().coerceAtLeast(0)
                     })
                 } },
+            smallTop("对话", { chatDialog() }),
             smallTop(tr(R.string.history_title), { historyDialog() }).apply { setTextSize(10f) },
             smallTop("⚙", { settings() }))
         // 模板行与提示词框贴得近一点：同一列里，间距 4
@@ -1303,6 +1305,7 @@ class MainActivity : Activity() {
             }.onFailure { Logs.add("graph image: ${it.message}") }
             route(); return
         }
+        if (requestCode == PICK_CHAT_IMG && resultCode == RESULT_OK && uri != null) { onChatImagePicked?.invoke(uri); return }
         if (requestCode == PICK_META && resultCode == RESULT_OK && uri != null) {
             val png = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
             val text = png?.let { PngMeta.read(it) }
@@ -1372,6 +1375,7 @@ class MainActivity : Activity() {
         internal const val PICK_LORA = 41
         internal const val PICK_MODEL = 42
         internal const val PICK_META = 46
+        internal const val PICK_CHAT_IMG = 48
         internal const val PICK_ART = 47
         internal const val PICK_IMG_START = 45
         internal const val PICK_GRAPH_IMAGE = 44

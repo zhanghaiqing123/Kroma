@@ -1,0 +1,546 @@
+package dev.kroma.open
+
+import android.app.AlertDialog
+import android.app.Dialog
+import android.content.ClipData
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.text.InputType
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/*
+ * 对话式生成：一个接云端 LLM 的聊天页。
+ *  - 入口在主页顶栏（"对话"）；LLM 配置复用翻译模块的云端设置（URL/Key/模型/额外 JSON），温度与 max tokens 对话独立。
+ *  - 系统预设 / 全局 $ 变量 / 会话记录都在页内的按钮里管理；发送时按 $2 的设定带历史（没有 $2 就不带）。
+ *  - 助手回复里 <lora_img>…</lora_img>（标签名可在配置里改）渲染成生成卡片：点「生成」按主界面当前的
+ *    模型/尺寸/步数/LoRA 出图，卡片内显示进度，完成后显示缩略图。
+ *  - 图片附件需要打开「发送图片（视觉）」开关：来源 = 最近一次生成 / 历史图片 / 手机相册。
+ */
+
+private const val CHAT_TAG_RE = "(?is)<%s>(.*?)</%s>"
+
+internal fun MainActivity.chatSmallBtn(label: String, on: () -> Unit): TextView = button(label) { on() }.apply {
+    setTextSize(10f); minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
+    setAllCaps(false); setPadding(px(6), px(4), px(6), px(4))
+}
+
+internal fun MainActivity.chatDialog() {
+    val act = this
+    val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+    var conv = ChatStore.load(this, ChatStore.currentId(this))
+        ?: ChatStore.Conv(ChatStore.newId(), "新对话", ChatStore.presetId(this))
+    ChatStore.setCurrent(this, conv.id)
+    var sending = false
+    val pendingImages = ArrayList<String>()
+    var onPick: ((android.net.Uri) -> Unit)? = null
+
+    val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG); fitsSystemWindows = true; setPadding(px(10), px(12), px(10), px(8)) }
+
+    // ── 顶栏 ──
+    val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    head.addView(text("对话式生成", 18f, true).apply { setPadding(0, 0, px(8), 0) },
+        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    fun headBtn(label: String, on: () -> Unit) = chatSmallBtn(label, on).apply {
+        textSize = 10f; minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
+        setPadding(px(4), 0, px(4), 0); includeFontPadding = false
+        gravity = Gravity.CENTER; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+    }
+    val headLp: (Int) -> LinearLayout.LayoutParams = { end -> LinearLayout.LayoutParams(0, px(30), 1f).apply { if (end > 0) marginStart = px(4) } }
+    var rebuild: () -> Unit = {}
+    var tokenLine: () -> Unit = {}
+    var refreshAttach: () -> Unit = {}
+    var send: () -> Unit = {}
+    var pickChatImage: () -> Unit = {}
+    head.addView(headBtn("新对话") {
+        conv = ChatStore.Conv(ChatStore.newId(), "新对话", ChatStore.presetId(this))
+        ChatStore.setCurrent(this, conv.id); pendingImages.clear(); refreshAttach(); rebuild(); tokenLine()
+    }, headLp(1))
+    head.addView(headBtn("记录") { chatRecordsDialog({ c -> conv = c; pendingImages.clear(); refreshAttach(); rebuild(); tokenLine() }) }, headLp(1))
+    head.addView(headBtn("预设") { chatPresetsDialog { rebuild(); tokenLine() } }, headLp(1))
+    head.addView(headBtn("配置") { chatConfigDialog { tokenLine() } }, headLp(1))
+    head.addView(headBtn(tr(R.string.close)) { dlg.dismiss() }, headLp(0))
+    root.addView(head)
+
+    // ── 消息区 ──
+    val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = true }
+    val msgsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(8), 0, px(8)) }
+    scroll.addView(msgsBox)
+    root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+    // ── 状态行（token 估算 / 思考中 / 错误） ──
+    val statusLine = note("", 11f).apply { maxLines = 2; ellipsize = null }
+    root.addView(statusLine)
+
+    // ── 附件预览 ──
+    val attachRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE; setPadding(0, px(4), 0, 0) }
+    root.addView(attachRow)
+
+    // ── 输入区 ──
+    val inEt = EditText(this).apply {
+        hint = "描述你想生成的内容，或与助手对话…"; minLines = 2; maxLines = 6; gravity = Gravity.TOP
+        setTextSize(15f); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+    }
+    val inBox = field(inEt)
+    root.addView(inBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(6) })
+
+    val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(6), 0, 0) }
+    val imgBtn = button("图片") { pickChatImage() }
+    val sendBtn = button("发送") { send() }
+    for ((i, b) in listOf(imgBtn, sendBtn).withIndex()) {
+        b.setTextSize(13f); b.minHeight = px(40); b.minimumHeight = px(40)
+        btnRow.addView(b, LinearLayout.LayoutParams(0, px(40), if (i == 0) 1f else 2.2f).apply { if (i > 0) marginStart = px(6) })
+    }
+    root.addView(btnRow)
+
+    val scrollBottom = { scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
+
+    // ── 消息渲染 ──
+    fun bubble(ink: Int, fill: Int, stroke: Int? = null): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(px(12), px(9), px(12), px(9))
+        background = round(fill, 14).apply { if (stroke != null) setStroke(px(1) + 1, stroke) }
+    }
+
+    fun addTextSeg(parent: LinearLayout, t: String, ink: Int) {
+        if (t.isBlank()) return
+        parent.addView(TextView(this).apply {
+            text = t.trim('\n'); textSize = 14.5f; setTextColor(ink); setLineSpacing(0f, 1.2f)
+            maxLines = Int.MAX_VALUE; ellipsize = null
+        })
+    }
+
+    fun timeText(ms: Long) = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
+
+    /** 生成卡片：<lora_img> 内容 → 提示词 + 生成按钮 + 进度 + 缩略图 */
+    fun genCard(container: LinearLayout, prompt: String) {
+        val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12), px(10), px(12), px(10)) }
+        card.background = round(FIELD, 12).apply { setStroke(px(1), HAIR) }
+        card.addView(TextView(this).apply {
+            text = prompt; textSize = 14f; setTextColor(INK); setLineSpacing(0f, 1.15f); maxLines = Int.MAX_VALUE; ellipsize = null
+        })
+        val status = note("", 11f)
+        val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { visibility = View.GONE; max = 100 }
+        val thumb = ImageView(this).apply {
+            visibility = View.GONE; adjustViewBounds = true
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(6) }
+        }
+        var genBtn: Button = button("", {})
+        genBtn = button(tr(R.string.generate)) {
+            if (!running) {
+                val err = chatGenerate(prompt)
+                if (err == null) {
+                    genBtn.isEnabled = false; pb.visibility = View.VISIBLE; pb.isIndeterminate = true; status.text = "生图启动中…"
+            val h = android.os.Handler(android.os.Looper.getMainLooper())
+            fun poll() {
+                if (!dlg.isShowing) return
+                if (running) {
+                    val total = stepsNow.coerceAtLeast(1)
+                    pb.isIndeterminate = false; pb.max = total; pb.progress = stepNow.coerceAtLeast(0)
+                    status.text = "生图 ${ (stepNow + 1).coerceAtLeast(1) }/$total"
+                    h.postDelayed(::poll, 400)
+                } else {
+                    pb.visibility = View.GONE
+                    val f = lastFile
+                    if (f != null && f.isFile) {
+                        History.thumbAsync(f) { b -> if (b != null) { thumb.visibility = View.VISIBLE; thumb.setImageBitmap(b) } }
+                        status.text = "完成 · 已存入历史"
+                    } else status.text = "未生成（已停止或失败）"
+                    genBtn.isEnabled = true
+                }
+            }
+            h.postDelayed(::poll, 300)
+                } else android.widget.Toast.makeText(act, err, android.widget.Toast.LENGTH_LONG).show()
+            } else android.widget.Toast.makeText(act, "已有生成任务在进行", android.widget.Toast.LENGTH_SHORT).show()
+        }
+        genBtn.setTextSize(13f); genBtn.minHeight = px(36); genBtn.minimumHeight = px(36)
+        card.addView(genBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(36)).apply { topMargin = px(6) })
+        card.addView(pb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(4) })
+        card.addView(status)
+        card.addView(thumb)
+        container.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(6) })
+    }
+
+    /** 助手消息：普通文字 + <tag> 段渲染成生成卡片 */
+    fun renderAssistant(parent: LinearLayout, text: String) {
+        parent.removeAllViews()
+        val tag = Regex.escape(ChatStore.tag(this))
+        val re = Regex(CHAT_TAG_RE.format(tag, tag))
+        var last = 0; var any = false
+        for (m in re.findAll(text)) {
+            if (m.range.first > last) { addTextSeg(parent, text.substring(last, m.range.first), INK); any = true }
+            genCard(parent, m.groupValues[1].trim()); any = true
+            last = m.range.last + 1
+        }
+        if (last < text.length) { addTextSeg(parent, text.substring(last), INK); any = true }
+        if (!any) addTextSeg(parent, text, INK)
+    }
+
+    fun renderMsg(m: ChatStore.Msg) {
+        val user = m.role == "user"
+        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(4), 0, px(4)) }
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        val bubble = bubble(INK, if (user) FIELD else CARD, if (user) ACCENT else null)
+        if (user) {
+            wrap.gravity = Gravity.END
+            bubble.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        if (user) addTextSeg(bubble, m.text.ifEmpty { "[图片]" }, INK) else renderAssistant(bubble, m.text)
+        for (p in m.images) {
+            val iv = ImageView(this).apply {
+                adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER; maxHeight = px(220)
+                setImageBitmap(ChatStore.bitmapOf(p, 720))
+            }
+            bubble.addView(iv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(6) })
+        }
+        bubble.addView(TextView(this).apply {
+            text = timeText(m.time); textSize = 10f; setTextColor(MUTED); gravity = if (user) Gravity.END else Gravity.START
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(2) })
+        // 长按复制全文
+        bubble.setOnLongClickListener {
+            getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("chat", m.text))
+            android.widget.Toast.makeText(this, tr(R.string.history_copied), android.widget.Toast.LENGTH_SHORT).show(); true
+        }
+        wrap.addView(bubble, lp)
+        msgsBox.addView(wrap)
+    }
+
+    rebuild = {
+        msgsBox.removeAllViews()
+        for (m in conv.messages) renderMsg(m)
+        if (conv.messages.isEmpty()) msgsBox.addView(note("开始新的对话。右上角可换预设；发送前可在配置里打开图片（视觉）。", 13f).apply { setPadding(0, px(24), 0, px(24)); gravity = Gravity.CENTER })
+        scrollBottom()
+    }
+
+    fun refreshAttachNow() {
+        attachRow.removeAllViews()
+        attachRow.visibility = if (pendingImages.isEmpty()) View.GONE else View.VISIBLE
+        for (p in pendingImages) {
+            val cell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(2), 0, px(2), 0) }
+            val iv = ImageView(this).apply { setImageBitmap(ChatStore.bitmapOf(p, 360)); scaleType = ImageView.ScaleType.CENTER_CROP }
+            cell.addView(iv, LinearLayout.LayoutParams(px(72), px(72)))
+            cell.addView(TextView(this).apply {
+                text = "✕"; textSize = 12f; setTextColor(MUTED); gravity = Gravity.CENTER
+                setOnClickListener { pendingImages.remove(p); refreshAttach() }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            attachRow.addView(cell)
+        }
+    }
+    refreshAttach = { refreshAttachNow() }
+    // token 估算（防抖）
+    val tokHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    var tokPending = 0
+    tokenLine = {
+        val my = ++tokPending
+        val text = inEt.text.toString()
+        Thread {
+            val vars = ChatStore.vars(this)
+            val sys = ChatStore.preset(this)?.system ?: ChatStore.DEFAULT_SYSTEM
+            val history = ChatEngine.roundsOf(conv.messages)
+            val (es, eu) = ChatEngine.expand(sys, text, history, ChatStore.rounds(this), vars)
+            val n = ChatEngine.estimate(this, models.root, es + "\n" + eu, if (ChatStore.vision(this)) pendingImages.size else 0)
+            runOnUiThread {
+                if (my != tokPending || !dlg.isShowing) return@runOnUiThread
+                statusLine.text = "≈$n tokens（预设+历史+本条；图片另计）"
+            }
+        }.start()
+    }
+    // ── 发送 ──
+    send = {
+        if (!sending) {
+        val text = inEt.text.toString().trim()
+        if (text.isNotEmpty() || pendingImages.isNotEmpty()) {
+        if (!running) {
+        val userMsg = ChatStore.Msg("user", text, ArrayList(pendingImages), System.currentTimeMillis())
+        conv.messages.add(userMsg)
+        if (conv.title == "新对话" && text.isNotEmpty()) conv.title = text.take(24)
+        ChatStore.save(this, conv)
+        pendingImages.clear(); refreshAttach(); inEt.setText("")
+        rebuild()
+        statusLine.text = "思考中…"
+        Thread {
+            val vars = ChatStore.vars(this)
+            val sys0 = ChatStore.preset(this)?.system ?: ChatStore.DEFAULT_SYSTEM
+            val history = ChatEngine.roundsOf(conv.messages.dropLast(1))
+            val (sys, usr) = ChatEngine.expand(sys0, text, history, ChatStore.rounds(this), vars)
+            val reply = ChatEngine.cloudChat(this, ChatEngine.messages(sys, usr, userMsg.images, ChatStore.vision(this)), Logs::add)
+            runOnUiThread {
+                sending = false; sendBtn.isEnabled = true; imgBtn.isEnabled = true
+                if (reply == null) { statusLine.text = "请求失败：检查网络 / 云端配置（详情见日志）"; tokenLine() }
+                else {
+                    statusLine.text = ""
+                    val am = ChatStore.Msg("assistant", reply, emptyList(), System.currentTimeMillis())
+                    conv.messages.add(am); ChatStore.save(act, conv)
+                    rebuild(); tokenLine()
+                }
+            }
+        }.start()
+        } else android.widget.Toast.makeText(act, "正在生图，等这张完成再发", android.widget.Toast.LENGTH_SHORT).show()
+        } else android.widget.Toast.makeText(act, "先输入内容或添加图片", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ── 图片来源 ──
+    fun addImageFile(path: String) {
+        val bmp = BitmapFactory.decodeFile(path) ?: return
+        pendingImages.add(ChatStore.addImage(this, conv.id, bmp)); refreshAttach()
+    }
+    pickChatImage = {
+        val names = arrayOf("最近一次生成的图片", "历史图片", "手机相册")
+        AlertDialog.Builder(this).setTitle("添加图片").setItems(names) { _, k ->
+            when (k) {
+                0 -> lastFile?.takeIf { it.isFile }?.let { addImageFile(it.path) }
+                    ?: android.widget.Toast.makeText(this, "还没有生成过图片", android.widget.Toast.LENGTH_SHORT).show()
+                1 -> chatHistoryPickDialog { addImageFile(it) }
+                2 -> {
+                    onPick = { uri -> runCatching {
+                        val bmp = android.graphics.BitmapFactory.decodeStream(contentResolver.openInputStream(uri))
+                        if (bmp != null) pendingImages.add(ChatStore.addImage(this, conv.id, bmp))
+                        refreshAttach()
+                    } }
+                    startActivityForResult(Intent(android.content.Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), MainActivity.PICK_CHAT_IMG)
+                }
+            }
+        }.setNegativeButton(tr(R.string.cancel), null).show()
+    }
+    inEt.addTextChangedListener(object : android.text.TextWatcher {
+        override fun afterTextChanged(e: android.text.Editable?) { tokHandler.removeCallbacksAndMessages(null); tokHandler.postDelayed({ tokenLine() }, 400) }
+        override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, c2: Int) {}
+        override fun onTextChanged(c: CharSequence?, a: Int, b: Int, c2: Int) {}
+    })
+
+    // 相册选图回调（MainActivity.onActivityResult 调 onChatImagePicked）
+    onPick = { uri -> runCatching {
+        val bmp = android.graphics.BitmapFactory.decodeStream(contentResolver.openInputStream(uri))
+        if (bmp != null) { pendingImages.add(ChatStore.addImage(this, conv.id, bmp)); refreshAttach() }
+    } }
+
+    dlg.setOnDismissListener { onPick = null }
+    dlg.setContentView(root)
+    dlg.show()
+    rebuild(); tokenLine()
+}
+
+/** chatDialog 里内部类/回调要用到的安全自引用（避免 this@chatDialog 标签名里的特殊字符问题） */
+/** 历史图片选择（给对话附件用）：最近 60 张，带缩略图 */
+private fun MainActivity.chatHistoryPickDialog(onPick: (String) -> Unit) {
+    var dlg: AlertDialog? = null
+    dlg = AlertDialog.Builder(this).setTitle("选择历史图片").setView(ScrollView(this).apply {
+        val box = LinearLayout(this@chatHistoryPickDialog).apply { orientation = LinearLayout.VERTICAL; setPadding(px(8), px(6), px(8), px(6)) }
+        addView(box)
+        val files = History.list(this@chatHistoryPickDialog).take(60)
+        if (files.isEmpty()) box.addView(note("历史里还没有图片"))
+        for (f in files) {
+            val row = LinearLayout(this@chatHistoryPickDialog).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(4), 0, px(4)) }
+            val iv = ImageView(this@chatHistoryPickDialog).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+            row.addView(iv, LinearLayout.LayoutParams(px(52), px(52)))
+            row.addView(TextView(this@chatHistoryPickDialog).apply {
+                text = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(f.lastModified()))
+                textSize = 13f; setTextColor(INK); setPadding(px(10), 0, 0, 0)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            History.thumbAsync(f) { b -> if (b != null) iv.setImageBitmap(b) }
+            row.setOnClickListener { onPick(f.path); dlg?.dismiss() }
+            box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }).setNegativeButton(tr(R.string.cancel), null).show()
+    dlg.window?.setBackgroundDrawable(round(CARD, 20))
+}
+
+/** 系统预设管理：点名称=选用；编辑/删除/新建 */
+internal fun MainActivity.chatPresetsDialog(after: () -> Unit) {
+    val act = this
+    var d: AlertDialog? = null
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(10), px(8), px(10), px(4)) }
+    fun fill() {
+        box.removeAllViews()
+        val cur = ChatStore.presetId(this)
+        for (t in ChatStore.presets(this)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(3), 0, px(3)) }
+            row.addView(TextView(this).apply {
+                text = (if (t.id == cur) "✓ " else "") + t.name + "\n" + t.system.take(60).replace("\n", " ") + if (t.system.length > 60) "…" else ""
+                textSize = 14f; setTextColor(if (t.id == cur) ACCENT else INK); setPadding(px(10), px(8), px(6), px(8))
+                background = round(FIELD, 10)
+                setOnClickListener { ChatStore.savePresets(act, ChatStore.presets(act), t.id); fill(); after() }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(chatSmallBtn("编辑") { chatPresetEditDialog(t.id) { fill(); after() } })
+            row.addView(chatSmallBtn("删") {
+                val list = ChatStore.presets(act).filterNot { it.id == t.id }.ifEmpty { listOf(ChatStore.Preset("default", "绘图助手", ChatStore.DEFAULT_SYSTEM)) }
+                ChatStore.savePresets(act, list, if (ChatStore.presetId(act) == t.id) list.first().id else null); fill(); after()
+            }.apply { setTextColor(Color.rgb(0xE5, 0x5B, 0x5B)) })
+            box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+    fill()
+    d = AlertDialog.Builder(this).setTitle("系统预设")
+        .setView(ScrollView(this).apply { addView(column(box, button("新建预设") { chatPresetEditDialog(null) { fill(); after() } })) })
+        .setNegativeButton(tr(R.string.close), null).show()
+    d.window?.setBackgroundDrawable(round(CARD, 20))
+}
+
+private fun MainActivity.chatPresetEditDialog(id: String?, after: () -> Unit) {
+    val old = id?.let { tid -> ChatStore.presets(this).firstOrNull { it.id == tid } }
+    val nameEt = field(EditText(this).apply { setText(old?.name ?: ""); hint = "预设名称"; setSingleLine() })
+    val sysEt = field(EditText(this).apply {
+        setText(old?.system ?: ""); hint = "系统提示词（$0 本次输入，\$1 上一轮，\$2 历史，\$名字 变量）"
+        minLines = 6; gravity = Gravity.TOP; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+    })
+    val d = AlertDialog.Builder(this).setTitle(if (old == null) "新建预设" else "编辑预设")
+        .setView(column(note("名称", 12f), nameEt, note("系统提示词", 12f).apply { setPadding(0, px(8), 0, 0) }, sysEt))
+        .setPositiveButton("保存") { _, _ ->
+            val name = nameEt.text.toString().trim().ifEmpty { "预设" }
+            val sys = sysEt.text.toString()
+            val list = ChatStore.presets(this).toMutableList()
+            if (old == null) list.add(ChatStore.Preset(ChatStore.newId(), name, sys))
+            else list.replaceAll { if (it.id == old.id) ChatStore.Preset(it.id, name, sys) else it }
+            ChatStore.savePresets(this, list, old?.id)
+            after()
+        }
+        .setNegativeButton(tr(R.string.cancel), null).show()
+    d.window?.setBackgroundDrawable(round(CARD, 20))
+}
+
+/** 全局 $ 变量管理 */
+internal fun MainActivity.chatVarsDialog(after: () -> Unit) {
+    val act = this
+    var d: AlertDialog? = null
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(10), px(8), px(10), px(4)) }
+    fun fill() {
+        box.removeAllViews()
+        val vars = ChatStore.vars(this)
+        if (vars.isEmpty()) box.addView(note("还没有变量。变量在预设和输入里用 \$名字 或 \${名字} 引用。"))
+        for ((k, v) in vars) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(3), 0, px(3)) }
+            row.addView(TextView(this).apply {
+                text = "\$$k = $v"; textSize = 14f; setTextColor(INK); setPadding(px(10), px(9), px(6), px(9))
+                background = round(FIELD, 10); maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                setOnClickListener { chatVarEditDialog(k, v) { fill(); after() } }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(chatSmallBtn("删") { val m = ChatStore.vars(act); m.remove(k); ChatStore.saveVars(act, m); fill(); after() }.apply { setTextColor(Color.rgb(0xE5, 0x5B, 0x5B)) })
+            box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+    fill()
+    d = AlertDialog.Builder(this).setTitle("全局 \$ 变量")
+        .setView(ScrollView(this).apply { addView(column(box, button("添加变量") { chatVarEditDialog("", "") { fill(); after() } })) })
+        .setNegativeButton(tr(R.string.close), null).show()
+    d.window?.setBackgroundDrawable(round(CARD, 20))
+}
+
+private fun MainActivity.chatVarEditDialog(key0: String, value0: String, after: () -> Unit) {
+    val kEt = field(EditText(this).apply { setText(key0); hint = "变量名（字母/数字/下划线，或中文用 \${} 引用）"; setSingleLine() })
+    val vEt = field(EditText(this).apply { setText(value0); hint = "值"; minLines = 2; gravity = Gravity.TOP; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE })
+    val d = AlertDialog.Builder(this).setTitle(if (key0.isEmpty()) "添加变量" else "编辑变量")
+        .setView(column(note("名称", 12f), kEt, note("值", 12f).apply { setPadding(0, px(8), 0, 0) }, vEt))
+        .setPositiveButton("保存") { _, _ ->
+            val k = kEt.text.toString().trim().removePrefix("$")
+            if (k.isNotEmpty()) { val m = ChatStore.vars(this); m[k] = vEt.text.toString(); ChatStore.saveVars(this, m) }
+            after()
+        }
+        .setNegativeButton(tr(R.string.cancel), null).show()
+    d.window?.setBackgroundDrawable(round(CARD, 20))
+}
+
+/** 对话配置：视觉开关 / 温度 / max tokens / 默认轮数 / 标签名 / 会话保留数 / 变量 / 云端配置 */
+internal fun MainActivity.chatConfigDialog(after: () -> Unit) {
+    val p = prefs
+    fun rows(): List<Pair<String, () -> Unit>> = listOf(
+        "发送图片（视觉，需要模型支持）" to {
+            val v = ChatStore.vision(this)
+            AlertDialog.Builder(this).setMessage("开启后，消息里可以附图片，图片会随对话发送到配置的云端 LLM（无隐私保护）。\n\n当前：" + (if (v) "开" else "关"))
+                .setPositiveButton(if (v) "关闭" else "开启") { _, _ -> p.edit().putBoolean("chat_vision", !v).apply(); after() }
+                .setNegativeButton(tr(R.string.cancel), null).show()
+        },
+        "对话温度（当前 %.1f）".format(ChatStore.temp(this)) to {
+            chatNumForm("对话温度", ChatStore.temp(this).toString()) { v -> p.edit().putFloat("chat_temp", v.toFloatOrNull() ?: 0.8f).apply(); after() }
+        },
+        "最大 tokens（当前 ${ChatStore.maxTokens(this)}）" to {
+            chatNumForm("最大 tokens", ChatStore.maxTokens(this).toString()) { v -> p.edit().putInt("chat_max", v.toIntOrNull() ?: 1024).apply(); after() }
+        },
+        "默认历史轮数（\$2 不带 =N 时，当前 ${ChatStore.rounds(this)}）" to {
+            chatNumForm("默认历史轮数", ChatStore.rounds(this).toString()) { v -> p.edit().putInt("chat_rounds", (v.toIntOrNull() ?: 10).coerceIn(0, 99)).apply(); after() }
+        },
+        "会话保留数（当前 ${ChatStore.keepConvs(this)}）" to {
+            chatNumForm("会话保留数", ChatStore.keepConvs(this).toString()) { v -> p.edit().putInt("chat_keep_convs", (v.toIntOrNull() ?: 5).coerceIn(1, 50)).apply(); ChatStore.trim(this, (v.toIntOrNull() ?: 5)); after() }
+        },
+        "生成卡片标签名（当前 ${ChatStore.tag(this)}）" to {
+            chatTextForm("标签名", ChatStore.tag(this)) { v -> p.edit().putString("chat_tag", v.trim().removePrefix("<").removeSuffix(">").trim().ifEmpty { ChatStore.DEFAULT_TAG }).apply(); after() }
+        },
+        "全局 \$ 变量" to { chatVarsDialog { after() } },
+        "云端 LLM 配置（URL / Key / 模型）" to { trSettingsDialog() },
+    )
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(8), px(6), px(8), px(2)) }
+    for ((label, on) in rows()) box.addView(button(label) { on() }.apply {
+        setTextSize(13f); minHeight = px(44); minimumHeight = px(44); setAllCaps(false)
+    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(5) })
+    AlertDialog.Builder(this).setTitle("对话式生成 · 配置")
+        .setView(ScrollView(this).apply { addView(box) })
+        .setNegativeButton(tr(R.string.close), null).show().also { it.window?.setBackgroundDrawable(round(CARD, 20)) }
+}
+
+private fun MainActivity.chatNumForm(title: String, v: String, on: (String) -> Unit) = chatTextForm(title, v, on)
+private fun MainActivity.chatTextForm(title: String, v: String, on: (String) -> Unit) {
+    val et = field(EditText(this).apply { setText(v); setSingleLine() })
+    AlertDialog.Builder(this).setTitle(title).setView(et)
+        .setPositiveButton("保存") { _, _ -> on(et.text.toString().trim()) }
+        .setNegativeButton(tr(R.string.cancel), null).show().also { it.window?.setBackgroundDrawable(round(CARD, 20)) }
+}
+
+/** 会话记录：切换 / 删除 / 新建 */
+internal fun MainActivity.chatRecordsDialog(onOpen: (ChatStore.Conv) -> Unit) {
+    val act = this
+    var d: AlertDialog? = null
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(10), px(8), px(10), px(4)) }
+    fun fill() {
+        box.removeAllViews()
+        val cur = ChatStore.currentId(this)
+        for (c in ChatStore.list(this)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(3), 0, px(3)) }
+            row.addView(TextView(this).apply {
+                text = (if (c.id == cur) "✓ " else "") + c.title + "\n${c.messages.size} 条 · " +
+                    SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(c.updated))
+                textSize = 14f; setTextColor(if (c.id == cur) ACCENT else INK); setPadding(px(10), px(8), px(6), px(8))
+                background = round(FIELD, 10)
+                setOnClickListener { ChatStore.setCurrent(act, c.id); d?.dismiss(); onOpen(c) }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(chatSmallBtn("删") { ChatStore.delete(act, c.id); fill() }.apply { setTextColor(Color.rgb(0xE5, 0x5B, 0x5B)) })
+            box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        if (box.childCount == 0) box.addView(note("还没有对话记录"))
+    }
+    fill()
+    d = AlertDialog.Builder(this).setTitle("对话记录")
+        .setView(ScrollView(this).apply { addView(column(box, button("新建对话") { d?.dismiss() })) })
+        .setNegativeButton(tr(R.string.close), null).show()
+    d.window?.setBackgroundDrawable(round(CARD, 20))
+}
+
+/** 对话页的生图：完全按主界面当前的模型与设置出图（含关键词模板展开、提示词比例、LoRA） */
+internal fun MainActivity.chatGenerate(prompt: String): String? {
+    if (running) return "已有生成任务在进行"
+    if (loraModel == "yue") return "YuE2 是歌曲模型，不能对话生图"
+    val model = models.installed(chip!!).firstOrNull { it.id == loraModel } ?: return "当前模型不可用"
+    val styleRaw = prompt.trim()
+    if (styleRaw.isEmpty()) return "提示词为空"
+    val style = expandPromptFor(model.id, styleRaw)
+    Safety.refuse(style, model.id, showsAdult())?.let { return it }
+    var (w, h) = if (sizeW > 0 && sizeH > 0) sizeW to sizeH else sizeOf(model.id, prefs.getInt("ratio", 0))
+    promptRatioSize(model.id, styleRaw, null)?.let { p -> w = p.first; h = p.second }
+    if (model.id == "anima" && !AnimaGen.accepts(File(models.root, "anima_bundle"), w, h)) return "尺寸超出 Anima 的限制"
+    val seed = System.nanoTime() and 0x7FFFFFFFFFFFL
+    val steps = stepsUi.takeIf { it > 0 } ?: prefs.getInt(stepsKey(model.id), 8)
+    generate(listOf(MainActivity.Job(style, steps, seed, w, h, model.id, loraList(model.id), raw = styleRaw)))
+    return null
+}

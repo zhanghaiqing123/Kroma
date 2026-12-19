@@ -247,9 +247,10 @@ internal fun MainActivity.chatDialog() {
             val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inPreferredConfig = android.graphics.Bitmap.Config.RGB_565 })
             if (bmp != null) {
                 img.setImageBitmap(bmp); img.visibility = View.VISIBLE
-                img.setOnClickListener { openPicturePreview(f) }
+            // 点图片 → 历史单张预览（复制提示词/收藏/保存/移入分类/删除等底部操作齐全）
+            img.setOnClickListener { if (f.isFile) openHistoryFile(f, { }, History.list(act)) }
             }
-            status.text = "已生成 · 点击图片查看大图"
+            status.text = "已生成 · 点图片可放大 / 保存等"
         }
         // 历史里已有这张卡片的生成结果：直接按标记找回来显示
         History.byTag(this, "chat_card", key)?.takeIf { it.isFile }?.let { showFile(it) }

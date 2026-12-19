@@ -328,6 +328,8 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
     }
     var cur = f
     var curMeta = History.meta(cur)
+    // ✨ hex.28：点图片进入放大查看（与主页结果预览同款：双指缩放、单指拖动、双击 1x/3x、点一下显示信息）
+    img.setOnClickListener { if (cur.isFile) openHistoryZoom(cur) }
     val copy = act(tr(R.string.history_copy_prompt)) {
         getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("prompt", curMeta.optString("prompt", "")))
         android.widget.Toast.makeText(this, tr(R.string.history_copied), android.widget.Toast.LENGTH_SHORT).show()
@@ -399,6 +401,35 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
     scroll.setOnTouchListener { _, e -> gd.onTouchEvent(e); false }
 
     dlg.setContentView(root)
+    dlg.show()
+}
+
+/** 历史图片的放大查看：与主页结果预览同款 ZoomView（双指缩放、单指拖动、双击切换 1x/3x），点一下显示/隐藏信息栏 */
+internal fun MainActivity.openHistoryZoom(f: File) {
+    val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inPreferredConfig = android.graphics.Bitmap.Config.RGB_565 }) ?: return
+    val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+    var infoWanted = true
+    val info = TextView(this).apply {
+        setTextColor(Color.argb(230, 255, 255, 255)); textSize = 12.5f; setLineSpacing(0f, 1.15f)
+        setPadding(px(14), px(6), px(14), px(2))
+    }
+    val zoom = ZoomView(this) { }
+    zoom.onTap = { infoWanted = !infoWanted; info.visibility = if (infoWanted) View.VISIBLE else View.GONE }
+    zoom.onZoomed = { z -> info.visibility = if (infoWanted && !z) View.VISIBLE else View.GONE }
+    val bar = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+        setPadding(px(10), px(8), px(10), px(12))
+        addView(button(tr(R.string.close)) { dlg.dismiss() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+    val root = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK); fitsSystemWindows = true
+        addView(android.widget.FrameLayout(this@openHistoryZoom).apply { addView(zoom) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(info)
+        addView(bar)
+    }
+    dlg.setContentView(root)
+    zoom.show(bmp)
+    info.text = pictureInfo(History.meta(f).toString())
     dlg.show()
 }
 

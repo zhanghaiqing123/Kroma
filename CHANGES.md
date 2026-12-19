@@ -1,5 +1,15 @@
 # Changes in this fork
 
+## v0.12.0-hex.33 ~ hex.36
+
+- **浅色模式预览页顶部白条（根因定位，hex.36 修复）**：
+  - 根因：预览对话框用的是全屏主题，窗口不铺到状态栏区域，那一条露出的是后面 Activity 的窗口底色——浅色主题=白（#F4F5F7），暗色主题=#16171B（近黑，所以之前暗色看不出来）。之前试的 FLAG_FULLSCREEN / setDecorFitsSystemWindows / insetsController.hide / 状态栏染色都只作用于对话框窗口本身，改不到露出来的 Activity 底。
+  - 修复：预览对话框改用与对话页**完全相同的路径**（对话页是之前唯一两种模式都正常的页面）——非全屏主题 `Theme_Material_NoActionBar` + 代码直接设状态栏黑 + 内容 `fitsSystemWindows` 下移；旧的一堆实验性窗口操作全部删掉（`previewSystemBars` 现在只有设色/底色/图标外观三件事）。
+  - 同时补上 hex.33 的主题切换立即重建（外观单选框此前不 recreate，切换后系统栏和页面颜色要等重启才刷新）。
+- **启动变慢（hex.36 修复，日志实测定位）**：
+  - 报告里冷启动 335–1351 ms，其中 manifest.json（692 KB）org.json 解析占 378–585 ms（热时 31–41 ms），每次冷启动都在主线程 `route() → ready() → installed()` 里解析一遍。
+  - 新增 `manifest.idx` 行文本索引（packs/base/sets，按 manifest 的 lastModified+length 校验、随其更新自动作废）：manifest 解析成功时写出，之后冷启动直接读索引，不再解析 692 KB JSON；`installed/offered/baseFiles/allFilesOf/versions/hasEdit/formats/teFormats` 全部走索引优先。
+
 ## v0.12.0-hex.30 ~ hex.32
 
 - **修预览闪退（hex.31）**：hex.30 用的 `insetsController.hide()` 在部分 ROM 的未挂载窗口上会崩溃；移除，改用 `FLAG_FULLSCREEN`（旧系统直接隐藏状态栏）。

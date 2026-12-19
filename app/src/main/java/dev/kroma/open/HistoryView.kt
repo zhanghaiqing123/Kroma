@@ -311,19 +311,9 @@ private fun MainActivity.chip(label: String): TextView = TextView(this).apply {
 internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblings: List<File> = emptyList()) {
     val list = if (siblings.any { it.path == f.path }) siblings else listOf(f)
     var at = list.indexOfFirst { it.path == f.path }.coerceAtLeast(0)
-    val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
-    runCatching {
-        dlg.window?.let { w ->
-            @Suppress("DEPRECATION") w.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)   // API 35 以下：状态栏整个隐藏
-            w.setStatusBarColor(Color.BLACK); w.setNavigationBarColor(Color.BLACK)
-            w.setBackgroundDrawableResource(android.R.color.black)
-        }
-    }
-    // 新系统强制全面屏时状态栏透明、盖在黑底上：内容顶到最上，不再留白条；只给底部避让导航栏
-    val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
-    root.setOnApplyWindowInsetsListener { v, insets ->
-        v.setPadding(0, 0, 0, insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom); insets
-    }
+    val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar)   // 非全屏主题：与对话页同款，状态栏由代码染色
+    dlg.previewSystemBars()
+    val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK); fitsSystemWindows = true }
     val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     val img = ImageView(this).apply { adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER }
     col.addView(img, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -427,14 +417,8 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
 /** 预览里点图片后的全屏放大：只有图（双指缩放、单指拖动、双击 1x/3x）+ 关闭，不带信息栏 */
 internal fun MainActivity.openHistoryZoom(f: File) {
     val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inPreferredConfig = android.graphics.Bitmap.Config.RGB_565 }) ?: return
-    val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
-    runCatching {
-        dlg.window?.let { w ->
-            @Suppress("DEPRECATION") w.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)   // API 35 以下：状态栏整个隐藏
-            w.setStatusBarColor(Color.BLACK); w.setNavigationBarColor(Color.BLACK)
-            w.setBackgroundDrawableResource(android.R.color.black)
-        }
-    }
+    val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar)   // 非全屏主题：与对话页同款
+    dlg.previewSystemBars()
     val zoom = ZoomView(this) { }
     val bar = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
@@ -442,10 +426,7 @@ internal fun MainActivity.openHistoryZoom(f: File) {
         addView(button(tr(R.string.close)) { dlg.dismiss() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
     val root = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK)
-        setOnApplyWindowInsetsListener { v, insets ->
-            v.setPadding(0, 0, 0, insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom); insets
-        }
+        orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK); fitsSystemWindows = true
         addView(android.widget.FrameLayout(this@openHistoryZoom).apply { addView(zoom) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         addView(bar)
     }

@@ -437,6 +437,7 @@ class MainActivity : Activity() {
     internal fun px(v: Int) = (v * dp).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val t0 = android.os.SystemClock.uptimeMillis()   // 启动耗时：各阶段写进日志，设置里可查看/发送
         // the light look: its platform theme (the dialogs, the window behind the first frame) before anything is drawn
         Look.load(this); if (Look.light) setTheme(R.style.Kroma_Light)
         super.onCreate(savedInstanceState)
@@ -457,6 +458,7 @@ class MainActivity : Activity() {
         }
         themeSystemBars()   // 状态栏/导航栏底色：暗色纯黑（ROM 无视主题色时残留的白色顶条）
         Logs.init(this); Lang.load(this); models = Models(this)
+        Logs.add("启动：基础初始化 ${android.os.SystemClock.uptimeMillis() - t0} ms")
         LoraBrowse.apiKey = prefs.getString("civitai_key", null)
         // debug builds only: a files/no_filter marker turns the prompt and picture checks off
         Safety.off = BuildConfig.DEBUG && File(filesDir, "no_filter").exists()
@@ -474,6 +476,7 @@ class MainActivity : Activity() {
         // only when not granted yet: asking again opened the system's permission screen over the app for a moment on every start (a flicker)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         route()
+        Logs.add("启动：总耗时 ${android.os.SystemClock.uptimeMillis() - t0} ms")
         // a recreate (the light/dark switch) keeps the launch intent: running the debug hooks again would repeat its test job
         if (savedInstanceState == null) Hooks.onStart?.invoke(this)
     }

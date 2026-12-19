@@ -24,6 +24,22 @@ internal fun MainActivity.themeSystemBars() {
     window?.let { w -> w.setStatusBarColor(c); w.setNavigationBarColor(c) }
 }
 
+/** 图片预览类：系统栏一律纯黑（含浅色主题）。ROM 在浅色外观时会把状态栏画成白色，挂载后把外观清回白图标。 */
+internal fun Dialog.previewSystemBars() {
+    // 与对话页同一套已验证的做法：非全屏主题 + 代码直接设状态栏色（纯黑）。
+    // 之前堆的 FLAG_FULLSCREEN / setDecorFitsSystemWindows / insetsController.hide 在浅色模式下都不起作用，已全部移除。
+    window?.let { w ->
+        w.setStatusBarColor(android.graphics.Color.BLACK)
+        w.setNavigationBarColor(android.graphics.Color.BLACK)
+        w.setBackgroundDrawableResource(android.R.color.black)
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val dark = 0   // 白图标（黑底）
+            w.decorView.windowInsetsController?.setSystemBarsAppearance(dark,
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+        }
+    }
+}
+
 internal fun Dialog.themeSystemBars() {
     val c = if (Look.light) Look.bg else android.graphics.Color.BLACK
     window?.let { w -> w.setStatusBarColor(c); w.setNavigationBarColor(c) }

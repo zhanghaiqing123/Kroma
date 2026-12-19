@@ -161,9 +161,12 @@ private fun MainActivity.themePicker() {
     val dark = !Look.light
     android.app.AlertDialog.Builder(this).setTitle(tr(R.string.appearance))
         .setSingleChoiceItems(arrayOf(tr(R.string.theme_dark), tr(R.string.theme_light)), if (dark) 0 else 1) { d, i ->
-            Look.set(this, i == 1)
-            prefs.edit().putString("theme", if (i == 0) "dark" else "light").apply()   // hex: 旧键同步
-            d.dismiss(); route()
+            d.dismiss()
+            val want = i == 1
+            if (running) { android.widget.Toast.makeText(this, "生成完成后再切换主题", android.widget.Toast.LENGTH_SHORT).show(); return@setSingleChoiceItems }
+            Look.set(this, want)
+            prefs.edit().putString("theme", if (want) "light" else "dark").apply()   // hex: 旧键同步
+            recreate()   // 立即按新主题重建（系统栏底色一并刷新），不再等到下次启动
         }
         .setNegativeButton(tr(R.string.cancel), null).show().also { it.setCanceledOnTouchOutside(false) }
 }

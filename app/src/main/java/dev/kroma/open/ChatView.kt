@@ -84,9 +84,14 @@ private fun MainActivity.flingBoost(et: EditText, factor: Float) {
                 val vy = vt?.yVelocity ?: 0f
                 vt?.recycle(); vt = null
                 if (e.actionMasked == MotionEvent.ACTION_UP && kotlin.math.abs(vy) > 600f) {
+                    // 夹紧在文本实际可滚动范围内：飞出内容区会被光标/重绘拽回来，看起来就是乱跳
+                    val lm = et.layout ?: return@setOnTouchListener false
+                    val visH = et.height - et.paddingTop - et.paddingBottom
+                    val maxScroll = maxOf(0, lm.height + et.paddingTop + et.paddingBottom - et.height)
+                    if (maxScroll <= 0) return@setOnTouchListener false
                     val scroller = OverScroller(v.context)
-                    val start = et.scrollY
-                    scroller.fling(0, start, 0, (vy * factor).toInt(), 0, 0, -1_000_000, 1_000_000)
+                    val start = et.scrollY.coerceIn(0, maxScroll)
+                    scroller.fling(0, start, 0, (vy * factor).toInt(), 0, 0, 0, maxScroll)
                     sc = scroller
                     var last = start
                     et.postOnAnimation(object : Runnable {

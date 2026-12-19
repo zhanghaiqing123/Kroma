@@ -261,7 +261,7 @@ object ChatEngine {
                 when {
                     esc -> { cur.append(c); esc = false }
                     c == '\\' -> { cur.append(c); esc = true }
-                    c == '"' -> inStr = false
+                    c == '"' -> { cur.append(c); inStr = false }
                     c == '\n' -> cur.append("\\n")
                     c == '\r' -> { if (i + 1 < inner.length && inner[i + 1] == '\n') i++; cur.append("\\n") }
                     c == '\t' -> cur.append("\\t")

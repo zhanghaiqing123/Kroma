@@ -311,6 +311,7 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
     val list = if (siblings.any { it.path == f.path }) siblings else listOf(f)
     var at = list.indexOfFirst { it.path == f.path }.coerceAtLeast(0)
     val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+    dlg.window?.setBackgroundDrawableResource(android.R.color.black)   // 顶部与黑底不搭的空白染成纯黑
     val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK); fitsSystemWindows = true }
     val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     val img = ImageView(this).apply { adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER }
@@ -366,8 +367,15 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
             dlg.dismiss(); onChanged()
         }.setNegativeButton(tr(R.string.cancel), null).show().also { it.setCanceledOnTouchOutside(false) }
     }
+    val share = act(tr(R.string.share)) {
+        runCatching { val u = FileProvider.getUriForFile(this@openHistoryFile, "$packageName.share", cur)
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)) }
+            .onFailure { android.widget.Toast.makeText(this, it.message ?: "error", android.widget.Toast.LENGTH_LONG).show() }
+    }
+    // 主页预览并入：把这张图的模型/提示词/尺寸/步数/LoRA 读回主界面
+    val useSet = act(tr(R.string.use_these_settings)) { val m = curMeta.toString(); dlg.dismiss(); applyPictureMeta(m) }
     val del = act(tr(R.string.tr_delete_ok)) { History.delete(cur); dlg.dismiss(); onChanged() }
-    for ((i, v) in listOf(copy, fav, save, cls, del).withIndex()) {
+    for ((i, v) in listOf(copy, fav, save, share, useSet, cls, del).withIndex()) {
         bar.addView(v, LinearLayout.LayoutParams(0, px(40), 1f).apply { if (i > 0) marginStart = px(4) })
     }
     col.addView(bar)
@@ -383,6 +391,7 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
         if (bmp != null) img.setImageBitmap(bmp)
         info.text = historyInfo(curMeta)
         fav.text = if (History.fav(cur)) tr(R.string.history_faved) else tr(R.string.history_fav)
+        useSet.visibility = if (curMeta.has("width") && curMeta.has("steps")) View.VISIBLE else View.GONE
     }
     show(f)
 
@@ -404,18 +413,12 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
     dlg.show()
 }
 
-/** 历史图片的放大查看：与主页结果预览同款 ZoomView（双指缩放、单指拖动、双击切换 1x/3x），点一下显示/隐藏信息栏 */
+/** 预览里点图片后的全屏放大：只有图（双指缩放、单指拖动、双击 1x/3x）+ 关闭，不带信息栏 */
 internal fun MainActivity.openHistoryZoom(f: File) {
     val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inPreferredConfig = android.graphics.Bitmap.Config.RGB_565 }) ?: return
     val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
-    var infoWanted = true
-    val info = TextView(this).apply {
-        setTextColor(Color.argb(230, 255, 255, 255)); textSize = 12.5f; setLineSpacing(0f, 1.15f)
-        setPadding(px(14), px(6), px(14), px(2))
-    }
+    dlg.window?.setBackgroundDrawableResource(android.R.color.black)
     val zoom = ZoomView(this) { }
-    zoom.onTap = { infoWanted = !infoWanted; info.visibility = if (infoWanted) View.VISIBLE else View.GONE }
-    zoom.onZoomed = { z -> info.visibility = if (infoWanted && !z) View.VISIBLE else View.GONE }
     val bar = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
         setPadding(px(10), px(8), px(10), px(12))
@@ -424,12 +427,10 @@ internal fun MainActivity.openHistoryZoom(f: File) {
     val root = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK); fitsSystemWindows = true
         addView(android.widget.FrameLayout(this@openHistoryZoom).apply { addView(zoom) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        addView(info)
         addView(bar)
     }
     dlg.setContentView(root)
     zoom.show(bmp)
-    info.text = pictureInfo(History.meta(f).toString())
     dlg.show()
 }
 
@@ -446,8 +447,27 @@ internal fun historyInfo(m: JSONObject): String {
     }
     val size = if (uw <= 0 && m.has("width")) "${m.optInt("width")}×${m.optInt("height")}" else null
     val steps = if (m.has("steps")) "${m.optInt("steps")} 步" else null
-    listOfNotNull(size, steps, m.optString("sampler").takeIf { it.isNotEmpty() }).takeIf { it.isNotEmpty() }?.let { out.add(it.joinToString(" · ")) }
+    val sched = m.optString("scheduler").takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""
+    val cfg = if (m.has("cfg")) " · CFG %.1f".format(m.optDouble("cfg")) else ""
+    listOfNotNull(size, steps, m.optString("sampler").takeIf { it.isNotEmpty() }?.let { it + sched + cfg }).takeIf { it.isNotEmpty() }?.let { out.add(it.joinToString(" · ")) }
     if (m.has("seed")) out.add("seed ${m.optLong("seed")}")
+    // 主页预览并入的信息：生成耗时、各阶段用时、生成期间的电池温度变化
+    m.optJSONObject("gen")?.let { g ->
+        val sec = g.optDouble("seconds", -1.0)
+        if (sec >= 0) { val t = Math.round(sec * 10); val s1 = t / 10; out.add("耗时 " + (if (s1 >= 60) "${s1 / 60}:%02d.%d".format(s1 % 60, t % 10) else "$s1.${t % 10}s")) }
+        val stage = ArrayList<String>()
+        g.optDouble("text_encoder_s", -1.0).takeIf { it >= 0 }?.let { stage.add("编码 %.1fs".format(it)) }
+        g.optInt("prompt_tokens", 0).takeIf { it > 0 }?.let { stage.add("${it} tokens") }
+        g.optDouble("refiner_s", -1.0).takeIf { it >= 0 }?.let { stage.add("refiner %.1fs".format(it)) }
+        g.optDouble("dit_s", -1.0).takeIf { it >= 0 }?.let { stage.add("DiT %.1fs".format(it)) }
+        g.optDouble("vae_s", -1.0).takeIf { it >= 0 }?.let { stage.add("VAE %.1fs".format(it)) }
+        if (stage.isNotEmpty()) out.add("阶段：" + stage.joinToString(" · "))
+        if (g.has("battery_start_c")) {
+            val a = g.optDouble("battery_start_c"); val b = g.optDouble("battery_end_c")
+            out.add("电池温度 %.0f→%.0f°C（Δ%.0f，均值 %.0f）".format(a, b, b - a, g.optDouble("battery_avg_c")))
+        }
+    }
+    m.optString("turbo").takeIf { it.isNotEmpty() }?.let { out.add("蒸馏对：$it") }
     m.optJSONArray("loras")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { l ->
         out.add("LoRA ${l.optString("name")} ${l.optInt("pct") / 100.0}")
     } }

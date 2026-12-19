@@ -1088,7 +1088,8 @@ class MainActivity : Activity() {
                 return true
             }
         })
-        img.setOnClickListener { openViewer() }
+        // 主页预览并入历史单张预览：同一套放大与操作（用此设置/分享/收藏/保存/分类/删除）
+        img.setOnClickListener { lastFile?.takeIf { f -> f.isFile }?.let { f -> openHistoryFile(f, { refresh() }, History.list(this)) } }
         loraBtn = button("") { if (!running) loraDialog(promptEt) }; loraLabel()
         // Krea 2 / Anima: a start picture (img2img) and how much of it is redrawn: the steps before that are skipped, the picture noised to where they end
         imgStartBtn = button(startLabel()) {

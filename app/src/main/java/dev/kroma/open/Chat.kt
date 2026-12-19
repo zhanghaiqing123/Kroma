@@ -19,6 +19,8 @@ import java.io.File
 
 object ChatStore {
     const val DEFAULT_TAG = "lora_img"
+    /** 对话生成卡片正在等的这次生图：出图落历史时消费掉，把卡片标记写进历史图片的 json（进程内，重启即空） */
+    @Volatile var pendingCard: String = ""
 
     data class Msg(val role: String, val text: String, val images: List<String> = emptyList(), val time: Long)
     data class Conv(val id: String, var title: String, var presetId: String,
@@ -186,6 +188,7 @@ object ChatStore {
     fun maxTokens(ctx: Context): Int = p(ctx).getInt("chat_max", 1024)
     fun tag(ctx: Context): String = p(ctx).getString("chat_tag", DEFAULT_TAG)?.takeIf { it.isNotBlank() } ?: DEFAULT_TAG
     fun vision(ctx: Context): Boolean = p(ctx).getBoolean("chat_vision", false)
+    fun stream(ctx: Context): Boolean = p(ctx).getBoolean("chat_stream", false)
     fun keepConvs(ctx: Context): Int = p(ctx).getInt("chat_keep_convs", 5)
 }
 
@@ -323,6 +326,35 @@ object ChatEngine {
         return estimate(ctx, root, expanded.joinToString("\n"), images)
     }
 
+    /** 拉取模型列表：GET {base}/models（OpenAI 兼容；有的中转站用 data[].id，有的用 models[]） */
+    fun fetchModels(ctx: Context, log: (String) -> Unit): List<String>? {
+        val url = ChatStore.cloudUrl(ctx) + "/models"
+        val key = ChatStore.cloudKey(ctx)
+        return runCatching {
+            val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"; connectTimeout = 15000; readTimeout = 30000
+                if (key.isNotEmpty()) setRequestProperty("Authorization", "Bearer $key")
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = c.responseCode
+            val txt = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
+            if (code !in 200..299) throw java.io.IOException("HTTP $code: ${txt.take(200)}")
+            val o = JSONObject(txt)
+            val arr = o.optJSONArray("data") ?: o.optJSONArray("models") ?: JSONArray()
+            val out = ArrayList<String>()
+            for (i in 0 until arr.length()) {
+                val e = arr.opt(i)
+                val id = when (e) {
+                    is JSONObject -> e.optString("id").ifEmpty { e.optString("name") }
+                    is String -> e
+                    else -> ""
+                }
+                if (id.isNotBlank() && id !in out) out.add(id)
+            }
+            out.sorted()
+        }.onFailure { log("chat models: ${it.message}") }.getOrNull()
+    }
+
     /** 云端对话：用对话自己的 base URL / key / model / extra（与翻译模块相互独立） */
     fun cloudChat(ctx: Context, messages: JSONArray, log: (String) -> Unit): String? {
         val key = ChatStore.cloudKey(ctx)
@@ -350,6 +382,49 @@ object ChatEngine {
             JSONObject(txt).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()
         }.onFailure { log("chat: ${it.message}") }.getOrNull()?.takeIf { it.isNotEmpty() }
             .also { log("chat (cloud ${ChatStore.cloudModel(ctx)}) ${System.currentTimeMillis() - t0} ms: ${if (it != null) "${it.length} chars" else "failed"}") }
+    }
+
+    /** 流式版本：SSE 逐段回调（onDelta 在网络线程上被调），返回完整回复；失败/空返回 null */
+    fun cloudChatStream(ctx: Context, messages: JSONArray, onDelta: (String) -> Unit, log: (String) -> Unit): String? {
+        val key = ChatStore.cloudKey(ctx)
+        if (key.isEmpty()) { log("chat: no API key"); return null }
+        val t0 = System.currentTimeMillis()
+        return runCatching {
+            val body = JSONObject()
+                .put("model", ChatStore.cloudModel(ctx))
+                .put("temperature", ChatStore.temp(ctx))
+                .put("max_tokens", ChatStore.maxTokens(ctx))
+                .put("stream", true)
+                .put("messages", messages)
+            ChatStore.cloudExtra(ctx).trim().takeIf { it.startsWith("{") }?.let { extra ->
+                runCatching { val o = JSONObject(extra); for (k in o.keys()) if (!body.has(k)) body.put(k, o.get(k)) }
+            }
+            val c = (java.net.URL(ChatStore.cloudUrl(ctx) + "/chat/completions").openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "POST"; connectTimeout = 15000; readTimeout = 300000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Authorization", "Bearer $key")
+                doOutput = true
+            }
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = c.responseCode
+            if (code !in 200..299) {
+                val txt = c.errorStream?.bufferedReader()?.readText().orEmpty()
+                throw java.io.IOException("HTTP $code: ${txt.take(300)}")
+            }
+            val acc = StringBuilder()
+            c.inputStream.bufferedReader().use { r ->
+                while (true) {
+                    val line = r.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val d = line.substring(5).trim()
+                    if (d == "[DONE]") break
+                    val delta = runCatching { JSONObject(d).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content") }.getOrNull()
+                    if (!delta.isNullOrEmpty()) { acc.append(delta); onDelta(acc.toString()) }
+                }
+            }
+            acc.toString().trim().takeIf { it.isNotEmpty() }
+        }.onFailure { log("chat: ${it.message}") }.getOrNull()
+            .also { log("chat stream (cloud ${ChatStore.cloudModel(ctx)}) ${System.currentTimeMillis() - t0} ms: ${if (it != null) "${it.length} chars" else "failed"}") }
     }
 
     /** token 估算：优先 Qwen 分词器（真实近似），没有再用启发式 */

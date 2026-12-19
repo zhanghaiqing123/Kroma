@@ -37,11 +37,22 @@ object History {
         val m = (meta?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject())
             .put("time", ts)
             .put("source", if (ApiServer.isApi()) "api" else "ui")
+        // 对话页生图：把卡片标记写进这张历史图片（图片本身不另存），并清掉待处理标记
+        ChatStore.pendingCard.takeIf { it.isNotEmpty() }?.let { k ->
+            m.put("chat_card", k); ChatStore.pendingCard = ""
+        }
         jsonOf(png).writeText(m.toString())
+        metaCache.put(png.path, m)
         png
     }.getOrNull()
 
     fun meta(f: File): JSONObject = metaCache.get(f.path) ?: runCatching { JSONObject(jsonOf(f).readText()) }.getOrDefault(JSONObject()).also { metaCache.put(f.path, it) }
+    /** 给历史图片打标记（如对话生成的卡片归属）；写在它旁边的 json 里，图片本身不动 */
+    fun tag(f: File, key: String, value: String) {
+        runCatching { jsonOf(f).writeText(meta(f).put(key, value).toString()) }
+    }
+    /** 按标记找最新的一张历史图片（图片被移动/分类后仍能找到） */
+    fun byTag(ctx: Context, key: String, value: String): File? = all(ctx).firstOrNull { meta(it).optString(key) == value }
     fun fav(f: File) = meta(f).optBoolean("fav", false)
     fun setFav(f: File, v: Boolean) { runCatching { jsonOf(f).writeText(meta(f).put("fav", v).toString()) } }
     /** 历史文件被删除后的通知（主页会话图联动：MainActivity 挂上 removeShotForHistory） */

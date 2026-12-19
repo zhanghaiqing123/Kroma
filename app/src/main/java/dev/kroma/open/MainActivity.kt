@@ -410,6 +410,9 @@ class MainActivity : Activity() {
 
     internal lateinit var statusTv: TextView
     internal lateinit var bar: ProgressBar
+    /** 对话页同步主页进度/状态用：主页还没建好时返回 null，不碰未初始化的 lateinit */
+    internal fun mainBarOrNull(): ProgressBar? = if (this::bar.isInitialized) bar else null
+    internal fun mainStatusOrNull(): TextView? = if (this::statusTv.isInitialized) statusTv else null
     /** one cell per block while a model is converted or a LoRA baked into the weights */
     internal lateinit var grid: BlockGrid
     internal lateinit var lockTv: TextView      // shown while generating: a locked screen puts the app on the slow cores

@@ -3,6 +3,7 @@ package dev.kroma.open
 import android.app.Dialog
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
@@ -16,6 +17,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.io.File
 
 /* The result picture on the whole screen: two fingers to enlarge, one to move, a double tap to switch between the fit and 3x. */
 
@@ -177,5 +179,38 @@ internal fun MainActivity.openViewer() {
     }
     dlg.setContentView(root)
     zoom.show(first); sync()
+    dlg.show()
+}
+
+/**
+ * 对话页里生成结果的放大预览：和主页的结果预览同一套观感（双指缩放、单指拖动、双击切换、信息面板、点一下收起信息）。
+ * 图片来自历史（不另存），信息取自它旁边的 json。
+ */
+internal fun MainActivity.openPicturePreview(f: File, meta: String? = null) {
+    if (!f.isFile) return
+    val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }) ?: return
+    val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+    var infoWanted = true
+    val info = TextView(this).apply {
+        setTextColor(Color.argb(230, 255, 255, 255)); textSize = 12.5f; setLineSpacing(0f, 1.15f)
+        setPadding(px(14), px(6), px(14), px(2))
+    }
+    val zoom = ZoomView(this) { }
+    zoom.onTap = { infoWanted = !infoWanted; info.visibility = if (infoWanted) View.VISIBLE else View.GONE }
+    zoom.onZoomed = { z -> info.visibility = if (infoWanted && !z) View.VISIBLE else View.GONE }
+    val bar = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+        setPadding(px(10), px(8), px(10), px(12))
+        addView(button(tr(R.string.close)) { dlg.dismiss() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+    val root = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK); fitsSystemWindows = true
+        addView(FrameLayout(this@openPicturePreview).apply { addView(zoom) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(info)
+        addView(bar)
+    }
+    dlg.setContentView(root)
+    zoom.show(bmp)
+    info.text = pictureInfo(meta ?: History.meta(f).toString())
     dlg.show()
 }

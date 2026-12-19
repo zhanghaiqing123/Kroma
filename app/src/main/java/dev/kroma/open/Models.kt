@@ -174,13 +174,20 @@ class Models(private val ctx: Context) {
     /** Everything the chosen packs need. */
     fun needed(chip: Chip, ids: Set<String> = chosen): List<Item> = baseFiles(chip) + ids.flatMap { filesOf(it, chip) }
 
-    /** Present with the right size (the hash was checked when it was renamed into place). */
+    /** Present with the right size (the hash was checked when it was renamed into place). Used to plan downloads. */
     fun missing(items: List<Item>) = items.filter { File(root, it.path).length() != it.size }
 
-    /** The chosen packs that are completely on the phone (with the base). */
+    /** 安装判定（本地优先）：文件在且非空即算——下载落盘时已做过哈希校验，上游更新 manifest
+     *  （改大小、换版本、往 base 里加新可选组如 MobileSAM）不应该把一份能正常出图的本地安装判成"未安装"。 */
+    fun missingLoose(items: List<Item>) = items.filter { val f = File(root, it.path); !f.isFile || f.length() == 0L }
+
+    /** The chosen packs that are completely on the phone. 本地优先：base 里只有 VAE 与分词器是硬性要求
+     *  （SAM、内容过滤器这类可选组缺失不拦截——PointSelect 本来就有无模型的回退路径）。 */
     fun installed(chip: Chip): List<Pack> {
-        if (manifest() == null || missing(baseFiles(chip)).isNotEmpty()) return emptyList()
-        return offered().filter { it.id in chosen && filesOf(it.id, chip).let { f -> f.isNotEmpty() && missing(f).isEmpty() } }
+        if (manifest() == null) return emptyList()
+        val hard = baseFiles(chip).filter { it.group == "vae" || it.group == "tok" }
+        if (missing(hard).isNotEmpty()) return emptyList()
+        return offered().filter { it.id in chosen && filesOf(it.id, chip).let { f -> f.isNotEmpty() && missingLoose(f).isEmpty() } }
     }
     fun has(id: String, chip: Chip) = installed(chip).any { it.id == id }
 

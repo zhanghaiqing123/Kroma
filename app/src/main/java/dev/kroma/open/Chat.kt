@@ -24,7 +24,8 @@ object ChatStore {
     data class Conv(val id: String, var title: String, var presetId: String,
                     val messages: MutableList<Msg> = mutableListOf(), val created: Long = System.currentTimeMillis(),
                     var updated: Long = created)
-    data class Preset(val id: String, var name: String, var system: String)
+    /** 预设 = OpenAI 兼容的 messages 模板（JSON 数组文本）；content 里可用 $0/$1/$2/自定义变量 */
+    data class Preset(val id: String, var name: String, var msgs: String)
 
     fun dir(ctx: Context): File = File(ctx.filesDir, "chat").apply { mkdirs() }
     fun imgDir(ctx: Context): File = File(dir(ctx), "img").apply { mkdirs() }
@@ -104,11 +105,26 @@ object ChatStore {
         return android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = s })
     }
 
-    // ── 系统预设 ──
-    const val DEFAULT_SYSTEM =
-        "你是 Metheus-Qing 的 AI 绘图助手。用户让你出图，或你需要给出可直接用于生图的英文提示词时，" +
-        "把提示词放在 <lora_img> 和 </lora_img> 标签之间（一对标签一段提示词，可以给多段）。" +
-        "提示词用英文、逗号分隔的描述；用户消息里的 $0 是这条消息的原文，$1 是上一轮对话，$2 按设定展开为更早的历史。"
+    // ── 系统预设（messages 模板） ──
+    fun defaultPresetMsgs(): String {
+        val a = JSONArray()
+        a.put(JSONObject().put("role", "system").put("content",
+            "根据用户的描述和对话上下文，协助构思、完善和生成图像提示词。\n\n" +
+            "创作与修改规则：\n" +
+            "- 将用户的自然语言描述转化为具体、清晰、具有视觉表现力的图像内容。\n" +
+            "- 关注主体、外观、动作、姿态、服装、场景、构图、视角、光线、色彩和画面氛围等要素，但不必机械地填满所有类别。\n" +
+            "- 保留用户已经确定的创作设定。用户提出局部修改时，只调整相关内容，不要擅自重构整个画面。\n" +
+            "- 对指代不明的内容，结合此前对话判断，不要反复询问已经明确的信息。\n" +
+            "- 不要为了追求提示词长度而堆砌同义词、空洞形容词或无关细节。\n" +
+            "- 可以正常讨论创意、分析构图、提出建议，不必每次回复都生成生图提示词。\n" +
+            "- 当用户明确要求生成或整理最终提示词时，输出可直接用于生图的完整内容，并使用 <lora_img>...</lora_img> 包裹。\n" +
+            "- 每个独立画面使用一个标签。多个画面分别输出，不要合并成一个标签。\n" +
+            "- 标签外的内容用于正常交流，不作为生图提示词执行。"))
+        a.put(JSONObject().put("role", "system").put("content", "以下是历史对话记录：$2=10"))
+        a.put(JSONObject().put("role", "system").put("content", "以下是最新一轮对话记录：$1"))
+        a.put(JSONObject().put("role", "user").put("content", "$0"))
+        return a.toString()
+    }
 
     fun presets(ctx: Context): MutableList<Preset> {
         val out = ArrayList<Preset>()
@@ -117,16 +133,23 @@ object ChatStore {
             val a = JSONArray(raw)
             for (i in 0 until a.length()) {
                 val o = a.optJSONObject(i) ?: continue
-                out.add(Preset(o.optString("id"), o.optString("name", "预设"), o.optString("system", "")))
+                val msgs = if (o.has("msgs")) o.optString("msgs")
+                           else {   // 旧格式（单一 system 文本）迁移成模板；老默认预设直接换成新版默认
+                               val sys = o.optString("system", "")
+                               if (o.optString("id") == "default") defaultPresetMsgs()
+                               else JSONArray().put(JSONObject().put("role", "system").put("content", sys))
+                                   .put(JSONObject().put("role", "user").put("content", "$0")).toString()
+                           }
+                out.add(Preset(o.optString("id"), o.optString("name", "预设"), msgs))
             }
         }
-        if (out.isEmpty()) out.add(Preset("default", "绘图助手", DEFAULT_SYSTEM))
+        if (out.isEmpty()) out.add(Preset("default", "绘图助手", defaultPresetMsgs()))
         return out
     }
 
     fun savePresets(ctx: Context, list: List<Preset>, selectId: String? = null) {
         val a = JSONArray()
-        for (t in list) a.put(JSONObject().put("id", t.id).put("name", t.name).put("system", t.system))
+        for (t in list) a.put(JSONObject().put("id", t.id).put("name", t.name).put("msgs", t.msgs))
         val e = p(ctx).edit().putString("chat_presets", a.toString())
         if (selectId != null) e.putString("chat_preset", selectId)
         e.apply()
@@ -150,6 +173,12 @@ object ChatStore {
         for ((k, v) in m) o.put(k, v)
         p(ctx).edit().putString("chat_vars", o.toString()).apply()
     }
+
+    // ── 独立的 LLM 配置（不与翻译模块共用）──
+    fun cloudUrl(ctx: Context): String = (p(ctx).getString("chat_url", "https://api.openai.com/v1") ?: "https://api.openai.com/v1").trim().trimEnd('/').ifEmpty { "https://api.openai.com/v1" }
+    fun cloudKey(ctx: Context): String = p(ctx).getString("chat_key", "") ?: ""
+    fun cloudModel(ctx: Context): String = p(ctx).getString("chat_model", "gpt-4o-mini")?.ifEmpty { "gpt-4o-mini" } ?: "gpt-4o-mini"
+    fun cloudExtra(ctx: Context): String = p(ctx).getString("chat_extra", "") ?: ""
 
     // ── 各设置项 ──
     fun rounds(ctx: Context): Int = p(ctx).getInt("chat_rounds", 10)          // $2 不带 =N 时的默认轮数
@@ -186,16 +215,15 @@ object ChatEngine {
     private fun roundText(r: Round): String {
         val u = r.user.replace("\n", " ").ifEmpty { "[图片]" }
         val a = r.assistant.replace("\n", " ").ifEmpty { "…" }
-        return "用户：$u\n助手：$a"
+        return "[user] $u\n[assistant] $a"
     }
 
     /**
-     * 展开 [system] 与 [userInput]：返回 (system, user)。
-     * $2 的轮数取两者中最后一次 $2=N 的 N（都没有 → [defaultRounds]）；历史文本不含最近一轮（那是 $1）。
+     * 展开 messages 模板里的每段 content（$0/$1/$2[=N]/$名字/${名字}/$$）。
+     * $2 的轮数取全部模板里最后一次 $2=N 的 N（都没有 → [defaultRounds]）；历史文本不含最近一轮（那是 $1）。
      * 单次扫描、不递归；$$ → 字面 $；未定义的变量原样保留。
      */
-    fun expand(system: String, userInput: String, history: List<Round>, defaultRounds: Int, vars: Map<String, String>): Pair<String, String> {
-        // 先扫 $2=N：preset 与 input 都算，最后一次生效；只有裸 $2 时用默认轮数
+    fun expandAll(contents: List<String>, userInput: String, history: List<Round>, defaultRounds: Int, vars: Map<String, String>): List<String> {
         var rounds = -1
         fun scan(t: String) {
             var i = 0
@@ -208,7 +236,7 @@ object ChatEngine {
                 } else i++
             }
         }
-        scan(system); scan(userInput)
+        contents.forEach(::scan)
         if (rounds < 0) rounds = defaultRounds
         val last = history.lastOrNull()
         val earlier = if (history.size > 1) history.dropLast(1) else emptyList()
@@ -229,7 +257,7 @@ object ChatEngine {
                         if (end < 0) { sb.append('$'); i++ }
                         else {
                             val name = src.substring(i + 2, end)
-                            sb.append(lookup(name) ?: ("$" + src.substring(i, end + 1))); i = end + 1
+                            sb.append(lookup(name) ?: src.substring(i, end + 1)); i = end + 1
                         }
                     }
                     n == '0' -> { sb.append(userInput); i += 2 }
@@ -250,41 +278,66 @@ object ChatEngine {
             }
             return sb.toString()
         }
-        return expandOne(system) to expandOne(userInput)
+        return contents.map { expandOne(it) }
     }
 
-    /** 生成要发给模型的消息数组：system（可空）+ user（视觉开且有图时为 content 数组） */
-    fun messages(system: String, user: String, imagePaths: List<String>, vision: Boolean): JSONArray {
+    /** 把展开后的模板组装成要发给模型的消息数组；最后一条 user 消息附图片（视觉开且有图时）。模板无效返回 null。 */
+    fun buildMessages(tpl: String, userInput: String, history: List<Round>, defaultRounds: Int,
+                      vars: Map<String, String>, imagePaths: List<String>, vision: Boolean): JSONArray? {
+        val arr = runCatching { JSONArray(tpl) }.getOrNull() ?: return null
+        val contents = ArrayList<String>()
+        for (i in 0 until arr.length()) contents.add(arr.optJSONObject(i)?.optString("content", "") ?: "")
+        if (contents.isEmpty()) return null
+        val expanded = expandAll(contents, userInput, history, defaultRounds, vars)
         val out = JSONArray()
-        if (system.isNotBlank()) out.put(JSONObject().put("role", "system").put("content", system))
+        var lastUser = -1
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val role = o.optString("role", "user")
+            out.put(JSONObject().put("role", role).put("content", expanded[i]))
+            if (role == "user") lastUser = out.length() - 1
+        }
+        if (out.length() == 0) out.put(JSONObject().put("role", "user").put("content", userInput))
+        if (lastUser < 0) lastUser = out.length() - 1
         if (vision && imagePaths.isNotEmpty()) {
-            val content = JSONArray().put(JSONObject().put("type", "text").put("text", user.ifEmpty { "[图片]" }))
+            val o = out.getJSONObject(lastUser)
+            val content = JSONArray().put(JSONObject().put("type", "text").put("text", o.optString("content")))
             for (p in imagePaths) ChatStore.bitmapOf(p, 1024)?.let { b ->
                 val bo = java.io.ByteArrayOutputStream()
                 b.compress(Bitmap.CompressFormat.JPEG, 85, bo)
                 val url = "data:image/jpeg;base64," + android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP)
                 content.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", url)))
             }
-            out.put(JSONObject().put("role", "user").put("content", content))
-        } else out.put(JSONObject().put("role", "user").put("content", user))
+            o.put("content", content)
+        }
         return out
     }
 
-    /** 云端对话：复用翻译模块的 base URL / key / model / extra；温度与 max tokens 用对话自己的 */
+    /** 模板的 token 估算（展开后逐段相加；图片每张按约 300 计） */
+    fun estimateTemplate(ctx: Context, root: File, tpl: String, userInput: String, history: List<Round>,
+                         defaultRounds: Int, vars: Map<String, String>, images: Int): Int? {
+        val arr = runCatching { JSONArray(tpl) }.getOrNull() ?: return null
+        val contents = ArrayList<String>()
+        for (i in 0 until arr.length()) contents.add(arr.optJSONObject(i)?.optString("content", "") ?: "")
+        val expanded = expandAll(contents, userInput, history, defaultRounds, vars)
+        return estimate(ctx, root, expanded.joinToString("\n"), images)
+    }
+
+    /** 云端对话：用对话自己的 base URL / key / model / extra（与翻译模块相互独立） */
     fun cloudChat(ctx: Context, messages: JSONArray, log: (String) -> Unit): String? {
-        val key = TrEngine.cloudKey(ctx)
-        if (key.isEmpty()) { log("chat: no cloud API key"); return null }
+        val key = ChatStore.cloudKey(ctx)
+        if (key.isEmpty()) { log("chat: no API key"); return null }
         val t0 = System.currentTimeMillis()
         return runCatching {
             val body = JSONObject()
-                .put("model", TrEngine.cloudModel(ctx))
+                .put("model", ChatStore.cloudModel(ctx))
                 .put("temperature", ChatStore.temp(ctx))
                 .put("max_tokens", ChatStore.maxTokens(ctx))
                 .put("messages", messages)
-            TrEngine.cloudExtra(ctx).trim().takeIf { it.startsWith("{") }?.let { extra ->
+            ChatStore.cloudExtra(ctx).trim().takeIf { it.startsWith("{") }?.let { extra ->
                 runCatching { val o = JSONObject(extra); for (k in o.keys()) if (!body.has(k)) body.put(k, o.get(k)) }
             }
-            val c = (java.net.URL(TrEngine.cloudUrl(ctx) + "/chat/completions").openConnection() as java.net.HttpURLConnection).apply {
+            val c = (java.net.URL(ChatStore.cloudUrl(ctx) + "/chat/completions").openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "POST"; connectTimeout = 15000; readTimeout = 120000
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Authorization", "Bearer $key")
@@ -296,7 +349,7 @@ object ChatEngine {
             if (code !in 200..299) throw java.io.IOException("HTTP $code: ${txt.take(300)}")
             JSONObject(txt).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()
         }.onFailure { log("chat: ${it.message}") }.getOrNull()?.takeIf { it.isNotEmpty() }
-            .also { log("chat (cloud ${TrEngine.cloudModel(ctx)}) ${System.currentTimeMillis() - t0} ms: ${if (it != null) "${it.length} chars" else "failed"}") }
+            .also { log("chat (cloud ${ChatStore.cloudModel(ctx)}) ${System.currentTimeMillis() - t0} ms: ${if (it != null) "${it.length} chars" else "failed"}") }
     }
 
     /** token 估算：优先 Qwen 分词器（真实近似），没有再用启发式 */

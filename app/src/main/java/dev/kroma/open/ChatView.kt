@@ -247,14 +247,14 @@ internal fun MainActivity.chatDialog() {
         val my = ++tokPending
         val text = inEt.text.toString()
         Thread {
-            val vars = ChatStore.vars(this)
-            val sys = ChatStore.preset(this)?.system ?: ChatStore.DEFAULT_SYSTEM
+            val vars = ChatStore.vars(act)
+            val tpl = ChatStore.preset(act)?.msgs ?: ChatStore.defaultPresetMsgs()
             val history = ChatEngine.roundsOf(conv.messages)
-            val (es, eu) = ChatEngine.expand(sys, text, history, ChatStore.rounds(this), vars)
-            val n = ChatEngine.estimate(this, models.root, es + "\n" + eu, if (ChatStore.vision(this)) pendingImages.size else 0)
+            val n = ChatEngine.estimateTemplate(act, models.root, tpl, text, history, ChatStore.rounds(act), vars,
+                if (ChatStore.vision(act)) pendingImages.size else 0)
             runOnUiThread {
                 if (my != tokPending || !dlg.isShowing) return@runOnUiThread
-                statusLine.text = "≈$n tokens（预设+历史+本条；图片另计）"
+                statusLine.text = if (n == null) "预设 JSON 无效（预设 → 编辑里修复）" else "≈$n tokens（预设+历史+本条；图片另计）"
             }
         }.start()
     }
@@ -272,14 +272,14 @@ internal fun MainActivity.chatDialog() {
         rebuild()
         statusLine.text = "思考中…"
         Thread {
-            val vars = ChatStore.vars(this)
-            val sys0 = ChatStore.preset(this)?.system ?: ChatStore.DEFAULT_SYSTEM
+            val vars = ChatStore.vars(act)
+            val tpl = ChatStore.preset(act)?.msgs ?: ChatStore.defaultPresetMsgs()
             val history = ChatEngine.roundsOf(conv.messages.dropLast(1))
-            val (sys, usr) = ChatEngine.expand(sys0, text, history, ChatStore.rounds(this), vars)
-            val reply = ChatEngine.cloudChat(this, ChatEngine.messages(sys, usr, userMsg.images, ChatStore.vision(this)), Logs::add)
+            val msgs = ChatEngine.buildMessages(tpl, text, history, ChatStore.rounds(act), vars, userMsg.images, ChatStore.vision(act))
+            val reply = if (msgs == null) null else ChatEngine.cloudChat(act, msgs, Logs::add)
             runOnUiThread {
                 sending = false; sendBtn.isEnabled = true; imgBtn.isEnabled = true
-                if (reply == null) { statusLine.text = "请求失败：检查网络 / 云端配置（详情见日志）"; tokenLine() }
+                if (reply == null) { statusLine.text = "请求失败：检查网络 / 独立 LLM 配置 / 预设 JSON（详情见日志）"; tokenLine() }
                 else {
                     statusLine.text = ""
                     val am = ChatStore.Msg("assistant", reply, emptyList(), System.currentTimeMillis())
@@ -370,14 +370,14 @@ internal fun MainActivity.chatPresetsDialog(after: () -> Unit) {
         for (t in ChatStore.presets(this)) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(3), 0, px(3)) }
             row.addView(TextView(this).apply {
-                text = (if (t.id == cur) "✓ " else "") + t.name + "\n" + t.system.take(60).replace("\n", " ") + if (t.system.length > 60) "…" else ""
+                text = (if (t.id == cur) "✓ " else "") + t.name + "\n" + t.msgs.take(60).replace("\n", " ") + if (t.msgs.length > 60) "…" else ""
                 textSize = 14f; setTextColor(if (t.id == cur) ACCENT else INK); setPadding(px(10), px(8), px(6), px(8))
                 background = round(FIELD, 10)
                 setOnClickListener { ChatStore.savePresets(act, ChatStore.presets(act), t.id); fill(); after() }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(chatSmallBtn("编辑") { chatPresetEditDialog(t.id) { fill(); after() } })
             row.addView(chatSmallBtn("删") {
-                val list = ChatStore.presets(act).filterNot { it.id == t.id }.ifEmpty { listOf(ChatStore.Preset("default", "绘图助手", ChatStore.DEFAULT_SYSTEM)) }
+                val list = ChatStore.presets(act).filterNot { it.id == t.id }.ifEmpty { listOf(ChatStore.Preset("default", "绘图助手", ChatStore.defaultPresetMsgs())) }
                 ChatStore.savePresets(act, list, if (ChatStore.presetId(act) == t.id) list.first().id else null); fill(); after()
             }.apply { setTextColor(Color.rgb(0xE5, 0x5B, 0x5B)) })
             box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -391,21 +391,35 @@ internal fun MainActivity.chatPresetsDialog(after: () -> Unit) {
 }
 
 private fun MainActivity.chatPresetEditDialog(id: String?, after: () -> Unit) {
-    val old = id?.let { tid -> ChatStore.presets(this).firstOrNull { it.id == tid } }
-    val nameEt = field(EditText(this).apply { setText(old?.name ?: ""); hint = "预设名称"; setSingleLine() })
-    val sysEt = field(EditText(this).apply {
-        setText(old?.system ?: ""); hint = "系统提示词（$0 本次输入，\$1 上一轮，\$2 历史，\$名字 变量）"
-        minLines = 6; gravity = Gravity.TOP; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+    val act = this
+    val old = id?.let { tid -> ChatStore.presets(act).firstOrNull { it.id == tid } }
+    val nameEt = field(EditText(act).apply { setText(old?.name ?: ""); hint = "预设名称"; setSingleLine() })
+    val jsonEt = field(EditText(act).apply {
+        setText(old?.msgs?.takeIf { it.isNotEmpty() } ?: ChatStore.defaultPresetMsgs())
+        hint = "OpenAI 兼容的 messages 模板（JSON 数组）"
+        minLines = 10; gravity = Gravity.TOP; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        setTextSize(12f)
     })
-    val d = AlertDialog.Builder(this).setTitle(if (old == null) "新建预设" else "编辑预设")
-        .setView(column(note("名称", 12f), nameEt, note("系统提示词", 12f).apply { setPadding(0, px(8), 0, 0) }, sysEt))
+    val err = note("", 11f)
+    val d = AlertDialog.Builder(act).setTitle(if (old == null) "新建预设" else "编辑预设")
+        .setView(column(
+            note("名称", 12f), nameEt,
+            note("messages 模板（JSON 数组；content 里可用 \$0 本次输入 / \$1 上一轮 / \$2[=N] 历史 / \$名字 变量）", 12f).apply { setPadding(0, px(8), 0, 0) },
+            jsonEt, err))
         .setPositiveButton("保存") { _, _ ->
             val name = nameEt.text.toString().trim().ifEmpty { "预设" }
-            val sys = sysEt.text.toString()
-            val list = ChatStore.presets(this).toMutableList()
-            if (old == null) list.add(ChatStore.Preset(ChatStore.newId(), name, sys))
-            else list.replaceAll { if (it.id == old.id) ChatStore.Preset(it.id, name, sys) else it }
-            ChatStore.savePresets(this, list, old?.id)
+            val txt = jsonEt.text.toString().trim()
+            val arr = runCatching { org.json.JSONArray(txt) }.getOrNull()
+            var ok = arr != null && arr.length() > 0
+            if (ok) for (i in 0 until arr!!.length()) {
+                val o = arr.optJSONObject(i)
+                if (o == null || o.optString("role").isEmpty()) { ok = false; break }
+            }
+            if (!ok) { err.text = "JSON 无效：需要至少一条 {\"role\":\"…\",\"content\":\"…\"}"; return@setPositiveButton }
+            val list = ChatStore.presets(act).toMutableList()
+            if (old == null) list.add(ChatStore.Preset(ChatStore.newId(), name, txt))
+            else list.replaceAll { if (it.id == old.id) ChatStore.Preset(it.id, name, txt) else it }
+            ChatStore.savePresets(act, list, old?.id ?: list.last().id)
             after()
         }
         .setNegativeButton(tr(R.string.cancel), null).show()
@@ -457,17 +471,29 @@ private fun MainActivity.chatVarEditDialog(key0: String, value0: String, after: 
 internal fun MainActivity.chatConfigDialog(after: () -> Unit) {
     val p = prefs
     fun rows(): List<Pair<String, () -> Unit>> = listOf(
-        "发送图片（视觉，需要模型支持）" to {
-            val v = ChatStore.vision(this)
-            AlertDialog.Builder(this).setMessage("开启后，消息里可以附图片，图片会随对话发送到配置的云端 LLM（无隐私保护）。\n\n当前：" + (if (v) "开" else "关"))
-                .setPositiveButton(if (v) "关闭" else "开启") { _, _ -> p.edit().putBoolean("chat_vision", !v).apply(); after() }
-                .setNegativeButton(tr(R.string.cancel), null).show()
+        "LLM API 地址（当前 ${ChatStore.cloudUrl(this)}）" to {
+            chatTextForm("LLM API 地址（OpenAI 兼容，不含 /chat/completions）", ChatStore.cloudUrl(this)) { v -> p.edit().putString("chat_url", v.trim().trimEnd('/')).apply(); after() }
+        },
+        "LLM API Key（当前 ${if (ChatStore.cloudKey(this).isEmpty()) "未设置" else "已设置"})" to {
+            chatTextForm("LLM API Key", ChatStore.cloudKey(this)) { v -> p.edit().putString("chat_key", v.trim()).apply(); after() }
+        },
+        "LLM 模型（当前 ${ChatStore.cloudModel(this)}）" to {
+            chatTextForm("模型名", ChatStore.cloudModel(this)) { v -> p.edit().putString("chat_model", v.trim().ifEmpty { "gpt-4o-mini" }).apply(); after() }
+        },
+        "额外 JSON 参数（当前 ${if (ChatStore.cloudExtra(this).isEmpty()) "无" else "已设置"})" to {
+            chatMultiForm("额外 JSON 参数（会并入请求体）", ChatStore.cloudExtra(this)) { v -> p.edit().putString("chat_extra", v.trim()).apply(); after() }
         },
         "对话温度（当前 %.1f）".format(ChatStore.temp(this)) to {
             chatNumForm("对话温度", ChatStore.temp(this).toString()) { v -> p.edit().putFloat("chat_temp", v.toFloatOrNull() ?: 0.8f).apply(); after() }
         },
         "最大 tokens（当前 ${ChatStore.maxTokens(this)}）" to {
             chatNumForm("最大 tokens", ChatStore.maxTokens(this).toString()) { v -> p.edit().putInt("chat_max", v.toIntOrNull() ?: 1024).apply(); after() }
+        },
+        "发送图片（视觉，需要模型支持）" to {
+            val v = ChatStore.vision(this)
+            AlertDialog.Builder(this).setMessage("开启后，消息里可以附图片，图片会随对话发送到上面配置的 LLM（无隐私保护）。\n\n当前：" + (if (v) "开" else "关"))
+                .setPositiveButton(if (v) "关闭" else "开启") { _, _ -> p.edit().putBoolean("chat_vision", !v).apply(); after() }
+                .setNegativeButton(tr(R.string.cancel), null).show()
         },
         "默认历史轮数（\$2 不带 =N 时，当前 ${ChatStore.rounds(this)}）" to {
             chatNumForm("默认历史轮数", ChatStore.rounds(this).toString()) { v -> p.edit().putInt("chat_rounds", (v.toIntOrNull() ?: 10).coerceIn(0, 99)).apply(); after() }
@@ -479,7 +505,6 @@ internal fun MainActivity.chatConfigDialog(after: () -> Unit) {
             chatTextForm("标签名", ChatStore.tag(this)) { v -> p.edit().putString("chat_tag", v.trim().removePrefix("<").removeSuffix(">").trim().ifEmpty { ChatStore.DEFAULT_TAG }).apply(); after() }
         },
         "全局 \$ 变量" to { chatVarsDialog { after() } },
-        "云端 LLM 配置（URL / Key / 模型）" to { trSettingsDialog() },
     )
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(8), px(6), px(8), px(2)) }
     for ((label, on) in rows()) box.addView(button(label) { on() }.apply {
@@ -491,6 +516,12 @@ internal fun MainActivity.chatConfigDialog(after: () -> Unit) {
 }
 
 private fun MainActivity.chatNumForm(title: String, v: String, on: (String) -> Unit) = chatTextForm(title, v, on)
+private fun MainActivity.chatMultiForm(title: String, v: String, on: (String) -> Unit) {
+    val et = field(EditText(this).apply { setText(v); minLines = 4; gravity = Gravity.TOP; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE })
+    AlertDialog.Builder(this).setTitle(title).setView(et)
+        .setPositiveButton("保存") { _, _ -> on(et.text.toString().trim()) }
+        .setNegativeButton(tr(R.string.cancel), null).show().also { it.window?.setBackgroundDrawable(round(CARD, 20)) }
+}
 private fun MainActivity.chatTextForm(title: String, v: String, on: (String) -> Unit) {
     val et = field(EditText(this).apply { setText(v); setSingleLine() })
     AlertDialog.Builder(this).setTitle(title).setView(et)

@@ -32,7 +32,7 @@ import java.util.Locale
 /*
  * 对话式生成：一个接云端 LLM 的聊天页。
  *  - 入口在主页顶栏（"对话"）；LLM 配置独立于翻译模块（URL/Key/模型/额外 JSON/流式），温度与 max tokens 对话独立。
- *  - 系统预设 / 全局 $ 变量 / 会话记录都在页内的按钮组里管理；发送时按 $2 的设定带历史（没有 $2 就不带）。
+ *  - 系统预设 = messages 模板（JSON 数组）：content 里用 $0/变量；裸 $1/$2 单独占一个元素位，发送时展开成真实的 user/assistant 消息流。
  *  - 预设在对话里的 token 统计按展开后的模板算（$0/$1/$2/变量都算进去）。
  *  - 助手回复里 <lora_img>…</lora_img>（标签名可在配置里改）渲染成生成卡片：双击提示词可临时修改，点生成按主界面
  *    当前的模型/尺寸/步数/LoRA 出图；进度条和状态行跟主页同步，完成后直接显示原始分辨率大图，点图放大预览。
@@ -106,7 +106,7 @@ private fun MainActivity.flingBoost(et: EditText, factor: Float) {
 
 internal fun MainActivity.chatDialog() {
     val act = this
-    val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+    val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar)   // 非全屏：保留系统通知状态栏
     var conv = ChatStore.load(this, ChatStore.currentId(this))
         ?: ChatStore.Conv(ChatStore.newId(), "新对话", ChatStore.presetId(this))
     ChatStore.setCurrent(this, conv.id)
@@ -535,6 +535,15 @@ internal fun MainActivity.chatDialog() {
 
     dlg.setOnDismissListener { onChatImagePicked = null }
     dlg.setContentView(root)
+    dlg.window?.let { w ->   // 状态栏底色/图标随明暗模式（与主页一致）
+        w.setStatusBarColor(if (Look.light) Look.bg else android.graphics.Color.BLACK)
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val light = if (Look.light) android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else 0
+            w.decorView.windowInsetsController?.setSystemBarsAppearance(light, android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
+        } else @Suppress("DEPRECATION") {
+            w.decorView.systemUiVisibility = if (Look.light) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
+        }
+    }
     dlg.show()
     rebuild(); tokenLine()
 }
@@ -592,12 +601,16 @@ internal fun MainActivity.chatPresetsDialog(after: () -> Unit, preview: (String)
                 setOnClickListener { ChatStore.savePresets(act, ChatStore.presets(act), t.id); fill(); after() }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
-            col.addView(chatSmallBtn("预览") { chatPresetPreview(t.name, preview(t.msgs)) })
-            col.addView(chatSmallBtn("编辑") { chatPresetEditDialog(t.id) { fill(); after() } })
-            col.addView(chatSmallBtn("删") {
+            fun colBtn(label: String, red: Boolean = false, on: () -> Unit) {
+                val b = chatSmallBtn(label, on).apply { if (red) setTextColor(Color.rgb(0xE5, 0x5B, 0x5B)) }
+                col.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (col.childCount > 0) topMargin = px(3) })
+            }
+            colBtn("预览") { chatPresetPreview(t.name, preview(t.msgs)) }
+            colBtn("编辑") { chatPresetEditDialog(t.id) { fill(); after() } }
+            colBtn("删", red = true) {
                 val list = ChatStore.presets(act).filterNot { it.id == t.id }.ifEmpty { listOf(ChatStore.Preset("default", "绘图助手", ChatStore.defaultPresetMsgs())) }
                 ChatStore.savePresets(act, list, if (ChatStore.presetId(act) == t.id) list.first().id else null); fill(); after()
-            }.apply { setTextColor(Color.rgb(0xE5, 0x5B, 0x5B)) })
+            }
             row.addView(col, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = px(4) })
             box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
@@ -624,18 +637,14 @@ private fun MainActivity.chatPresetEditDialog(id: String?, after: () -> Unit) {
     val d = AlertDialog.Builder(act).setTitle(if (old == null) "新建预设" else "编辑预设")
         .setView(column(
             note("名称", 12f), nameEt,
-            note("messages 模板（JSON 数组；content 里可用 \$0 本次输入 / \$1 上一轮 / \$2[=N] 历史 / \$名字 变量）", 12f).apply { setPadding(0, px(8), 0, 0) },
+            note("messages 模板（JSON 数组；content 里可用 \$0 本次输入 / \$名字 变量；裸 \$1=上一轮、\$2[=N]=更早 N 轮，单独占一个元素位、前后逗号可有可无，会展开成真实的 user/assistant 消息流；字符串里的 \$1/\$2 仍按旧文本方式展开）", 12f).apply { setPadding(0, px(8), 0, 0) },
             jsonEt, err))
         .setPositiveButton("保存") { _, _ ->
             val name = nameEt.text.toString().trim().ifEmpty { "预设" }
             val txt = jsonEt.text.toString().trim()
-            val arr = runCatching { org.json.JSONArray(txt) }.getOrNull()
-            var ok = arr != null && arr.length() > 0
-            if (ok) for (i in 0 until arr!!.length()) {
-                val o = arr.optJSONObject(i)
-                if (o == null || o.optString("role").isEmpty()) { ok = false; break }
-            }
-            if (!ok) { err.text = "JSON 无效：需要至少一条 {\"role\":\"…\",\"content\":\"…\"}"; return@setPositiveButton }
+            val tmsgs = runCatching { ChatEngine.parseTpl(txt) }.getOrNull()
+            val ok = tmsgs != null && tmsgs.isNotEmpty()
+            if (!ok) { err.text = "模板无效：需要至少一条 {\"role\":\"…\",\"content\":\"…\"}；裸 \$1/\$2 单独放数组元素位（前后逗号可有可无）"; return@setPositiveButton }
             val list = ChatStore.presets(act).toMutableList()
             if (old == null) list.add(ChatStore.Preset(ChatStore.newId(), name, txt))
             else list.replaceAll { if (it.id == old.id) ChatStore.Preset(it.id, name, txt) else it }

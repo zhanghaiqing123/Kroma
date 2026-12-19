@@ -108,10 +108,14 @@ object ChatStore {
     }
 
     // ── 系统预设（messages 模板） ──
+    private fun jmsg(role: String, content: String) = JSONObject().put("role", role).put("content", content).toString()
+
+    /**
+     * 默认预设：裸的 $1 / $2 单独占一个元素位（JSON 标准格式之外），发送时展开成真实的 user/assistant 消息流；
+     * 轮数由 $2=N 指定（这里 =10）。
+     */
     fun defaultPresetMsgs(): String {
-        val a = JSONArray()
-        a.put(JSONObject().put("role", "system").put("content",
-            "根据用户的描述和对话上下文，协助构思、完善和生成图像提示词。\n\n" +
+        val rules = "根据用户的描述和对话上下文，协助构思、完善和生成图像提示词。\n\n" +
             "创作与修改规则：\n" +
             "- 将用户的自然语言描述转化为具体、清晰、具有视觉表现力的图像内容。\n" +
             "- 关注主体、外观、动作、姿态、服装、场景、构图、视角、光线、色彩和画面氛围等要素，但不必机械地填满所有类别。\n" +
@@ -121,11 +125,13 @@ object ChatStore {
             "- 可以正常讨论创意、分析构图、提出建议，不必每次回复都生成生图提示词。\n" +
             "- 当用户明确要求生成或整理最终提示词时，输出可直接用于生图的完整内容，并使用 <lora_img>...</lora_img> 包裹。\n" +
             "- 每个独立画面使用一个标签。多个画面分别输出，不要合并成一个标签。\n" +
-            "- 标签外的内容用于正常交流，不作为生图提示词执行。"))
-        a.put(JSONObject().put("role", "system").put("content", "以下是历史对话记录：$2=10"))
-        a.put(JSONObject().put("role", "system").put("content", "以下是最新一轮对话记录：$1"))
-        a.put(JSONObject().put("role", "user").put("content", "$0"))
-        return a.toString()
+            "- 标签外的内容用于正常交流，不作为生图提示词执行。"
+        return "[" + jmsg("system", rules) + ",\n" +
+            jmsg("system", "以下是历史对话记录：") + ",\n" +
+            "$2\n" +
+            jmsg("system", "以下是最新一轮对话记录：") + ",\n" +
+            "$1\n" +
+            jmsg("user", "$0") + "]"
     }
 
     fun presets(ctx: Context): MutableList<Preset> {
@@ -146,6 +152,14 @@ object ChatStore {
             }
         }
         if (out.isEmpty()) out.add(Preset("default", "绘图助手", defaultPresetMsgs()))
+        else if (!p(ctx).getBoolean("chat_preset_v24", false)) {   // 默认预设升级为 $1/$2 消息流版（一次；用户已改过的内容不动）
+            val i = out.indexOfFirst { it.id == "default" }
+            if (i >= 0 && out[i].msgs.contains("$2=10") && out[i].msgs != defaultPresetMsgs()) {
+                out[i] = Preset(out[i].id, out[i].name, defaultPresetMsgs())
+                savePresets(ctx, out, presetId(ctx))
+            }
+            p(ctx).edit().putBoolean("chat_preset_v24", true).apply()
+        }
         return out
     }
 
@@ -221,109 +235,181 @@ object ChatEngine {
         return "[user] $u\n[assistant] $a"
     }
 
+    /** 模板元素：meta 0 = 普通消息（content 原文待展开）；1 = 裸 $1（上一轮 → 真实 user/assistant 消息）；2 = 裸 $2[=N]（更早 N 轮 → 真实消息流，content 存 N） */
+    data class TplMsg(val role: String, val content: String, val meta: Int)
+
     /**
-     * 展开 messages 模板里的每段 content（$0/$1/$2[=N]/$名字/${名字}/$$）。
-     * $2 的轮数取全部模板里最后一次 $2=N 的 N（都没有 → [defaultRounds]）；历史文本不含最近一轮（那是 $1）。
-     * 单次扫描、不递归；$$ → 字面 $；未定义的变量原样保留。
+     * 解析预设模板（messages JSON 数组）为元素流。宽容处理：
+     *  - 裸的 $1 / $2(=N) 允许放在 JSON 标准格式之外（数组元素位置，前后逗号可有可无）；
+     *  - 尾逗号；字符串里的真实换行/Tab 不用转义（等价 \n / \t）；
+     *  - 字符串里的 $1/$2 仍按普通文本展开（旧预设兼容）。
+     * JSON 语法错误或缺 role 返回 null。
      */
-    fun expandAll(contents: List<String>, userInput: String, history: List<Round>, defaultRounds: Int, vars: Map<String, String>): List<String> {
-        var rounds = -1
-        fun scan(t: String) {
-            var i = 0
-            while (i < t.length - 1) {
-                if (t[i] == '$' && t[i + 1] == '2') {
-                    var j = i + 2; var n = ""
-                    if (j < t.length && t[j] == '=') { j++; while (j < t.length && t[j].isDigit()) { n += t[j]; j++ } }
-                    rounds = if (n.isNotEmpty()) n.toInt().coerceIn(0, 99) else defaultRounds
+    fun parseTpl(tpl: String): List<TplMsg>? {
+        val s = tpl.trim()
+        if (!s.startsWith("[") || !s.endsWith("]")) return null
+        val inner = s.substring(1, s.length - 1)
+        val pieces = ArrayList<String>()
+        val cur = StringBuilder()
+        var inStr = false; var esc = false; var depth = 0
+        fun flush() { val t = cur.toString().trim(); cur.setLength(0); if (t.isNotEmpty()) pieces.add(t) }
+        var i = 0
+        while (i < inner.length) {
+            val c = inner[i]
+            if (inStr) {
+                // 宽松格式：字符串里的真实换行/制表符直接收下（标准 JSON 要求 \n 转义，编辑器里不必）
+                when {
+                    esc -> { cur.append(c); esc = false }
+                    c == '\\' -> { cur.append(c); esc = true }
+                    c == '"' -> inStr = false
+                    c == '\n' -> cur.append("\\n")
+                    c == '\r' -> { if (i + 1 < inner.length && inner[i + 1] == '\n') i++; cur.append("\\n") }
+                    c == '\t' -> cur.append("\\t")
+                    else -> cur.append(c)
+                }
+                i++; continue
+            }
+            when {
+                c == '"' -> { inStr = true; cur.append(c); i++ }
+                c == '{' || c == '[' -> { depth++; cur.append(c); i++ }
+                c == '}' || c == ']' -> { depth--; cur.append(c); i++ }
+                c == ',' && depth == 0 -> { flush(); i++ }
+                c == '$' && depth == 0 && i + 1 < inner.length && (inner[i + 1] == '1' || inner[i + 1] == '2') -> {
+                    flush()
+                    var j = i + 2; var num = ""
+                    if (j < inner.length && inner[j] == '=') { j++; while (j < inner.length && inner[j].isDigit()) { num += inner[j]; j++ } }
+                    pieces.add(if (inner[i + 1] == '1') "@@LAST@@" else "@@HIST@@" + if (num.isEmpty()) "" else "=$num")
                     i = j
-                } else i++
+                }
+                else -> { cur.append(c); i++ }
             }
         }
-        contents.forEach(::scan)
-        if (rounds < 0) rounds = defaultRounds
-        val last = history.lastOrNull()
-        val earlier = if (history.size > 1) history.dropLast(1) else emptyList()
-        val histText = earlier.takeLast(rounds).joinToString("\n\n") { roundText(it) }
-        fun lookup(name: String): String? = if (name.isEmpty() || name.length > 32) null else vars[name]
-        fun expandOne(src: String): String {
-            val sb = StringBuilder()
-            var i = 0
-            while (i < src.length) {
-                val c = src[i]
-                if (c != '$') { sb.append(c); i++; continue }
-                if (i + 1 >= src.length) { sb.append('$'); break }
-                val n = src[i + 1]
-                when {
-                    n == '$' -> { sb.append('$'); i += 2 }
-                    n == '{' -> {
-                        val end = src.indexOf('}', i + 2)
-                        if (end < 0) { sb.append('$'); i++ }
-                        else {
-                            val name = src.substring(i + 2, end)
-                            sb.append(lookup(name) ?: src.substring(i, end + 1)); i = end + 1
-                        }
-                    }
-                    n == '0' -> { sb.append(userInput); i += 2 }
-                    n == '1' -> { sb.append(if (last != null) roundText(last) else ""); i += 2 }
-                    n == '2' -> {
-                        var j = i + 2
-                        if (j < src.length && src[j] == '=') { j++; while (j < src.length && src[j].isDigit()) j++ }
-                        sb.append(histText); i = j
-                    }
-                    n.isLetter() || n == '_' -> {
-                        var j = i + 1
-                        while (j < src.length && (src[j].isLetterOrDigit() || src[j] == '_')) j++
-                        val name = src.substring(i + 1, j)
-                        sb.append(lookup(name) ?: src.substring(i, j)); i = j
-                    }
-                    else -> { sb.append('$'); i++ }
+        flush()
+        if (pieces.isEmpty()) return null
+        val out = ArrayList<TplMsg>()
+        for (pc in pieces) {
+            when {
+                pc == "@@LAST@@" -> out.add(TplMsg("", "", 1))
+                pc.startsWith("@@HIST@@") -> out.add(TplMsg("", pc.removePrefix("@@HIST@@"), 2))
+                else -> {
+                    val o = runCatching { JSONObject(pc) }.getOrNull() ?: return null
+                    val role = o.optString("role")
+                    if (role.isEmpty()) return null
+                    out.add(TplMsg(role, o.optString("content", ""), 0))
                 }
             }
-            return sb.toString()
-        }
-        return contents.map { expandOne(it) }
-    }
-
-    /** 把展开后的模板组装成要发给模型的消息数组；最后一条 user 消息附图片（视觉开且有图时）。模板无效返回 null。 */
-    fun buildMessages(tpl: String, userInput: String, history: List<Round>, defaultRounds: Int,
-                      vars: Map<String, String>, imagePaths: List<String>, vision: Boolean): JSONArray? {
-        val arr = runCatching { JSONArray(tpl) }.getOrNull() ?: return null
-        val contents = ArrayList<String>()
-        for (i in 0 until arr.length()) contents.add(arr.optJSONObject(i)?.optString("content", "") ?: "")
-        if (contents.isEmpty()) return null
-        val expanded = expandAll(contents, userInput, history, defaultRounds, vars)
-        val out = JSONArray()
-        var lastUser = -1
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val role = o.optString("role", "user")
-            out.put(JSONObject().put("role", role).put("content", expanded[i]))
-            if (role == "user") lastUser = out.length() - 1
-        }
-        if (out.length() == 0) out.put(JSONObject().put("role", "user").put("content", userInput))
-        if (lastUser < 0) lastUser = out.length() - 1
-        if (vision && imagePaths.isNotEmpty()) {
-            val o = out.getJSONObject(lastUser)
-            val content = JSONArray().put(JSONObject().put("type", "text").put("text", o.optString("content")))
-            for (p in imagePaths) ChatStore.bitmapOf(p, 1024)?.let { b ->
-                val bo = java.io.ByteArrayOutputStream()
-                b.compress(Bitmap.CompressFormat.JPEG, 85, bo)
-                val url = "data:image/jpeg;base64," + android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP)
-                content.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", url)))
-            }
-            o.put("content", content)
         }
         return out
     }
 
-    /** 模板的 token 估算（展开后逐段相加；图片每张按约 300 计） */
+    /** 展开一段 content 里的 $0/$1/$2[=N]/$名字/${名字}/$$（单次扫描、不递归；未定义变量原样保留）。 */
+    private fun expandOne(src: String, userInput: String, last: Round?, histText: String, vars: Map<String, String>): String {
+        fun lookup(name: String): String? = if (name.isEmpty() || name.length > 32) null else vars[name]
+        val sb = StringBuilder()
+        var i = 0
+        while (i < src.length) {
+            val c = src[i]
+            if (c != '$') { sb.append(c); i++; continue }
+            if (i + 1 >= src.length) { sb.append('$'); break }
+            val n = src[i + 1]
+            when {
+                n == '$' -> { sb.append('$'); i += 2 }
+                n == '{' -> {
+                    val end = src.indexOf('}', i + 2)
+                    if (end < 0) { sb.append('$'); i++ }
+                    else {
+                        val name = src.substring(i + 2, end)
+                        sb.append(lookup(name) ?: src.substring(i, end + 1)); i = end + 1
+                    }
+                }
+                n == '0' -> { sb.append(userInput); i += 2 }
+                n == '1' -> { sb.append(if (last != null) roundText(last) else ""); i += 2 }
+                n == '2' -> {
+                    var j = i + 2
+                    if (j < src.length && src[j] == '=') { j++; while (j < src.length && src[j].isDigit()) j++ }
+                    sb.append(histText); i = j
+                }
+                n.isLetter() || n == '_' -> {
+                    var j = i + 1
+                    while (j < src.length && (src[j].isLetterOrDigit() || src[j] == '_')) j++
+                    val name = src.substring(i + 1, j)
+                    sb.append(lookup(name) ?: src.substring(i, j)); i = j
+                }
+                else -> { sb.append('$'); i++ }
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
+     * 组装真正发给模型的消息数组：
+     *  - 普通元素：role + content 展开（$0 本次输入 / $1 上一轮文本 / $2 历史文本 / $名字 变量）；
+     *  - 裸 $1 元素：上一轮展开成真实的 user + assistant 两条消息；
+     *  - 裸 $2[=N] 元素：更早的 N 轮展开成真实 user/assistant 消息交替流（空回复只发 user 侧）。
+     * 轮数：字符串里的 $2=N 最后一次生效，裸 $2=N 优先；都没有 → [defaultRounds]。
+     * 模板没有 user 元素时自动补一条本次输入。视觉开且有图时图片附在最后一条 user 消息上。
+     */
+    fun buildMessages(tpl: String, userInput: String, history: List<Round>, defaultRounds: Int,
+                      vars: Map<String, String>, imagePaths: List<String>, vision: Boolean): JSONArray? {
+        val tmsgs = parseTpl(tpl) ?: return null
+        var rounds = -1
+        for (tm in tmsgs) if (tm.meta == 0) {           // 字符串里的 $2=N
+            val t = tm.content; var i = 0
+            while (i < t.length - 1) {
+                if (t[i] == '$' && t[i + 1] == '2') {
+                    var j = i + 2; var n = ""
+                    if (j < t.length && t[j] == '=') { j++; while (j < t.length && t[j].isDigit()) { n += t[j]; j++ } }
+                    if (n.isNotEmpty()) rounds = n.toInt().coerceIn(0, 99)
+                    i = j
+                } else i++
+            }
+        }
+        for (tm in tmsgs) if (tm.meta == 2 && tm.content.isNotEmpty())   // 裸 $2=N 优先
+            rounds = tm.content.toInt().coerceIn(0, 99)
+        if (rounds < 0) rounds = defaultRounds
+        val last = history.lastOrNull()
+        val earlier = if (history.size > 1) history.dropLast(1) else emptyList()
+        val histText = earlier.takeLast(rounds).joinToString("\n\n") { roundText(it) }
+        val out = JSONArray()
+        var hasUser = false
+        fun put(role: String, content: String) { out.put(JSONObject().put("role", role).put("content", content)); if (role == "user") hasUser = true }
+        for (tm in tmsgs) when (tm.meta) {
+            1 -> last?.let { r ->
+                put("user", r.user.ifEmpty { "[图片]" })
+                if (r.assistant.isNotEmpty()) put("assistant", r.assistant)
+            }
+            2 -> for (r in earlier.takeLast(rounds)) {
+                put("user", r.user.ifEmpty { "[图片]" })
+                if (r.assistant.isNotEmpty()) put("assistant", r.assistant)
+            }
+            else -> put(tm.role, expandOne(tm.content, userInput, last, histText, vars))
+        }
+        if (out.length() == 0 || !hasUser) put("user", userInput)
+        if (vision && imagePaths.isNotEmpty()) {
+            var lu = -1
+            for (i in 0 until out.length()) if (out.optJSONObject(i)?.optString("role") == "user") lu = i
+            if (lu >= 0) {
+                val o = out.getJSONObject(lu)
+                val content = JSONArray().put(JSONObject().put("type", "text").put("text", o.optString("content")))
+                for (pth in imagePaths) ChatStore.bitmapOf(pth, 1024)?.let { b ->
+                    val bo = java.io.ByteArrayOutputStream()
+                    b.compress(Bitmap.CompressFormat.JPEG, 85, bo)
+                    val url = "data:image/jpeg;base64," + android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP)
+                    content.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", url)))
+                }
+                o.put("content", content)
+            }
+        }
+        return out
+    }
+
+    /** 模板的 token 估算：按真正发送的消息流（裸 $1/$2 展开后的真实消息）逐条相加；图片每张按约 300 计 */
     fun estimateTemplate(ctx: Context, root: File, tpl: String, userInput: String, history: List<Round>,
                          defaultRounds: Int, vars: Map<String, String>, images: Int): Int? {
-        val arr = runCatching { JSONArray(tpl) }.getOrNull() ?: return null
-        val contents = ArrayList<String>()
-        for (i in 0 until arr.length()) contents.add(arr.optJSONObject(i)?.optString("content", "") ?: "")
-        val expanded = expandAll(contents, userInput, history, defaultRounds, vars)
-        return estimate(ctx, root, expanded.joinToString("\n"), images)
+        val msgs = buildMessages(tpl, userInput, history, defaultRounds, vars, emptyList(), false) ?: return null
+        val sb = StringBuilder()
+        for (i in 0 until msgs.length()) sb.append(msgs.optJSONObject(i)?.optString("content", "")).append('\n')
+        return estimate(ctx, root, sb.toString(), images)
     }
 
     /** 拉取模型列表：GET {base}/models（OpenAI 兼容；有的中转站用 data[].id，有的用 models[]） */
@@ -418,8 +504,9 @@ object ChatEngine {
                     if (!line.startsWith("data:")) continue
                     val d = line.substring(5).trim()
                     if (d == "[DONE]") break
-                    val delta = runCatching { JSONObject(d).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content") }.getOrNull()
-                    if (!delta.isNullOrEmpty()) { acc.append(delta); onDelta(acc.toString()) }
+                    // content 缺失或为 null（部分中转站/推理模型的 delta）都要跳过：optString 会把 null 变成字符串 "null"
+                    val delta = runCatching { JSONObject(d).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.opt("content") }.getOrNull()
+                    if (delta is String && delta.isNotEmpty()) { acc.append(delta); onDelta(acc.toString()) }
                 }
             }
             acc.toString().trim().takeIf { it.isNotEmpty() }

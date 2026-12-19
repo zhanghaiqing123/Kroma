@@ -1,5 +1,13 @@
 # Changes in this fork
 
+## v0.12.0-hex.20
+
+- **History album**: the multi-select "ZIP" button is now **Save** — it exports the selected pictures to the phone's gallery (`Pictures/Kroma`), same path as the single-picture Save, and says how many were saved. (Sharing still zips.)
+- **Single-picture preview**: swipe left/right to go to the next / previous picture in the current filtered list (the info, favourite state and actions follow the picture shown); the bottom Close button is a little taller.
+- **Loading**: scrolling near the bottom loads the next 60 pictures automatically (the "load more" footer can still be tapped).
+- **Model filter**: the Model chip now lists each model family with its specific models nested below it (fine-tunes and built-in models, no separate sub-page); the model family / model currently in use in the app come first.
+- **Smother album scrolling**: thumbnails are decoded on 3 low-priority threads instead of one, the memory cache is sized in bytes (about 1/8 of the heap), the next row's thumbnails are prefetched while binding, appending pages uses item-range inserts instead of a full rebind, and a cell keeps its bitmap when re-bound to the same file.
+
 ## v0.12.0-hex.19
 
 - **Prompt ratio recognition**: a new "Resolution sum" slider (1024–4096, in 64s) and a "Follow the ratio in the prompt" switch below the size sliders. When the switch is on and the prompt (the user's own text, not the keyword-expanded one) holds a whitelisted ratio (1:1, 1:2, 2:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9, 9:21, written with `:`, `：` or `比`, spaces allowed), that picture is made in that shape: the width and the height are multiples of 64, the ratio comes first, the resolution sum only guides the size (the sum may differ by up to 128). The last valid ratio in the prompt wins; numbers outside the whitelist (times like 12:30, dates) are ignored. The result is used for that one picture only and never written into the saved ratio settings, and it goes through the model's own limits (fitArea/sizeCap, SDXL's sdxlFit, Anima's token budget).

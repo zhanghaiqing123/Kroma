@@ -49,10 +49,13 @@ object History {
     fun delete(f: File) { f.delete(); jsonOf(f).delete(); onDelete?.invoke(f) }
 
 
-    private val thumbs = object : android.util.LruCache<String, android.graphics.Bitmap>(240) { }
+    /** 按字节计（KB）的内存缩略图缓存：约为堆的 1/8，滑动时命中率更高 */
+    private val thumbs = object : android.util.LruCache<String, android.graphics.Bitmap>((Runtime.getRuntime().maxMemory() / 1024 / 8).toInt()) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap): Int = value.byteCount / 1024
+    }
 
-    /** 单线程解码队列：几十个格子同时绑定时不再各起一个线程抢 CPU（首次进入/切分类卡顿的根因） */
-    private val decoder = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+    /** 3 条解码线程：快滑时不再排成一条长队；每条都是低优先级，不跟生图抢 CPU */
+    private val decoder = java.util.concurrent.Executors.newFixedThreadPool(3) { r ->
         Thread(r, "thumb-decoder").apply { priority = Thread.MIN_PRIORITY }
     }
 
@@ -64,6 +67,9 @@ object History {
             android.os.Handler(android.os.Looper.getMainLooper()).post { done(b) }
         }
     }
+
+    /** 先解下一屏的（快滑时下一屏已经有图，不用等） */
+    fun prefetch(f: File) { if (thumbs.get(f.path) == null) decoder.execute { thumb(f) } }
 
     /** 历史列表的缩略图：按目标宽度降采样（图片多时不再整张解码） */
     fun thumb(f: File, target: Int = 240): android.graphics.Bitmap? {
@@ -100,7 +106,7 @@ object History {
         return t
     }
 
-    fun list(ctx: Context, filter: Int = ALL, model: String = "", lora: String = "", apiOnly: Boolean = false, includePrivate: Boolean = false, onlyPrivate: Boolean = false, category: String = "", uncategorized: Boolean = false): List<File> {
+    fun list(ctx: Context, filter: Int = ALL, model: String = "", lora: String = "", apiOnly: Boolean = false, includePrivate: Boolean = false, onlyPrivate: Boolean = false, category: String = "", uncategorized: Boolean = false, specific: String = ""): List<File> {
         // NSFW 只在 NSFW 分类可见（隐私相册不受限制）
         val nsfwOnly = PrivateAlbum.nsfwOnly(ctx) && category != AlbumClassify.NSFW && !onlyPrivate
         return all(ctx).filter { f ->
@@ -116,6 +122,7 @@ object History {
                 // 按家族筛（MOSS / Anima / Krea…）：同家族的不同模型都算命中
                 if (familyOfMeta(m) != model) return@filter false
             }
+            if (specific.isNotEmpty() && specificOfMeta(m) != specific) return@filter false
             if (lora.isNotEmpty()) {
                 val arr = m.optJSONArray("loras") ?: return@filter false
                 var hit = false
@@ -171,6 +178,24 @@ object History {
 
     /** 历史里出现过的模型家族（给筛选下拉用） */
     fun modelFamilies(ctx: Context): List<String> = all(ctx).map { familyOfMeta(meta(it)) }.filter { it.isNotEmpty() }.distinct().sorted()
+
+    /** 一条历史的"具体模型"：微调名优先；没有微调时是内置模型名（去掉芯片/格式后缀） */
+    fun specificOfMeta(m: JSONObject): String {
+        val ft = m.optString("finetune").trim()
+        if (ft.isNotEmpty()) return ft
+        return m.optString("model", "").trim().substringBefore(" (for ").ifEmpty { familyOfMeta(m) }
+    }
+
+    /** 模型筛选的候选：家族 → 该家族出现过的具体模型（排序由调用方按"当前模型/当前家族"调整） */
+    fun modelChoices(ctx: Context): List<Pair<String, List<String>>> {
+        val map = LinkedHashMap<String, LinkedHashSet<String>>()
+        for (f in all(ctx)) {
+            val m = meta(f)
+            val fam = familyOfMeta(m); if (fam.isEmpty()) continue
+            map.getOrPut(fam) { LinkedHashSet() }.add(specificOfMeta(m))
+        }
+        return map.map { (k, v) -> k to v.toList() }
+    }
 
     fun loras(ctx: Context): List<String> {
         val out = LinkedHashSet<String>()

@@ -29,12 +29,14 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
     val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
     var favOnly = false
     var modelFilter = ""
+    var modelSpecific = ""
     var loraFilter = ""
     var apiOnly = false
     var catFilter = ""
     var uncategorized = false
     var selecting = false
     var shown = 60
+    var currentFiles: List<File> = emptyList()
     val sel = LinkedHashSet<File>()
     val root = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setBackgroundColor(BG); fitsSystemWindows = true
@@ -107,7 +109,7 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
     adapter = HistAdapter(this, object : HistAdapter.Listener {
         override fun onClick(f: File) {
             if (selecting) { if (!sel.remove(f)) sel.add(f); adapter.selecting = true; adapter.sel = sel.toSet(); adapter.notifyDataSetChanged(); title.text = "${tr(R.string.history_selected)} ${sel.size}" }
-            else openHistoryFile(f) { fill() }
+            else openHistoryFile(f, { fill() }, currentFiles)
         }
         override fun onLong(f: File) {
             if (!selecting) { selecting = true; sel.add(f) }
@@ -120,6 +122,13 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
         object : androidx.recyclerview.widget.GridLayoutManager.SpanSizeLookup() {
             override fun getSpanSize(position: Int): Int = if (position >= adapter.items.size) 3 else 1   // footer 跨满一行
         }
+    rv.addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
+        override fun onScrolled(r: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
+            if (dy <= 0 || !adapter.hasMore) return
+            val lm = r.layoutManager as androidx.recyclerview.widget.GridLayoutManager
+            if (lm.findLastVisibleItemPosition() >= adapter.itemCount - 4) { shown += 60; fill() }
+        }
+    })
     val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE; setPadding(0, px(6), 0, 0) }
     root.addView(bar)
 
@@ -134,17 +143,36 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
         }
         val uncOn = uncategorized
         uncChip.background = round(if (uncOn) ACCENT else FIELD, 12); uncChip.setTextColor(if (uncOn) Color.WHITE else MUTED)
-        modelChip.text = tr(R.string.history_model) + "：" + (modelFilter.ifEmpty { tr(R.string.history_all) }) + " ▾"
+        modelChip.text = tr(R.string.history_model) + "：" + (if (modelFilter.isEmpty()) tr(R.string.history_all) else if (modelSpecific.isEmpty()) modelFilter else modelFilter + " · " + modelSpecific) + " ▾"
         loraChip.text = "LoRA：" + (loraFilter.ifEmpty { tr(R.string.history_all) }) + " ▾"
     }
     allChip.setOnClickListener { favOnly = false; shown = 60; paint(); fill() }
     favChip.setOnClickListener { favOnly = true; shown = 60; paint(); fill() }
     apiChip.setOnClickListener { apiOnly = !apiOnly; shown = 60; paint(); fill() }
     modelChip.setOnClickListener {
-        val names = listOf(tr(R.string.history_all)) + History.modelFamilies(this)
-        AlertDialog.Builder(this).setTitle(tr(R.string.history_model)).setItems(names.toTypedArray()) { d, k ->
-            modelFilter = if (k == 0) "" else names[k]; d.dismiss(); shown = 60; paint(); fill()
-        }.setNegativeButton(tr(R.string.cancel), null).show().also { it.setCanceledOnTouchOutside(false) }
+        val curFam = History.familyOfId(loraModel)
+        val curSpec = currentModelSpecific()
+        val groups = History.modelChoices(this).map { (fam, specs) ->
+            fam to specs.sortedWith(compareBy<String> { if (fam == curFam && it == curSpec) 0 else 1 }.thenBy { it.lowercase() })
+        }.sortedWith(compareBy<Pair<String, List<String>>> { if (it.first == curFam) 0 else 1 }.thenBy { it.first.lowercase() })
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(4), px(6), px(4), px(6)) }
+        var d: AlertDialog? = null
+        fun row(label: String, indent: Boolean, selected: Boolean, on: () -> Unit) = box.addView(TextView(this).apply {
+            text = label; textSize = if (indent) 14f else 15f
+            setTextColor(if (selected) ACCENT else INK)
+            setPadding(px(if (indent) 26 else 12), px(11), px(12), px(11))
+            background = ripple(round(FIELD, 10), 10)
+            setOnClickListener { on(); d?.dismiss() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(4) })
+        row(tr(R.string.history_all), false, modelFilter.isEmpty() && modelSpecific.isEmpty()) { modelFilter = ""; modelSpecific = ""; shown = 60; paint(); fill() }
+        for ((fam, specs) in groups) {
+            row(fam, false, modelFilter == fam && modelSpecific.isEmpty()) { modelFilter = fam; modelSpecific = ""; shown = 60; paint(); fill() }
+            for (sp in specs) row(sp, true, modelFilter == fam && modelSpecific == sp) { modelFilter = fam; modelSpecific = sp; shown = 60; paint(); fill() }
+        }
+        d = AlertDialog.Builder(this).setTitle(tr(R.string.history_model))
+            .setView(ScrollView(this).apply { addView(box) })
+            .setNegativeButton(tr(R.string.cancel), null).show()
+        d?.window?.setBackgroundDrawable(round(CARD, 20))
     }
     loraChip.setOnClickListener {
         val names = listOf(tr(R.string.history_all)) + History.loras(this)
@@ -159,7 +187,8 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
         title.text = if (selecting) "${tr(R.string.history_selected)} ${sel.size}" else (if (privateMode) tr(R.string.priv_title) else tr(R.string.history_title))
         bar.visibility = if (selecting) View.VISIBLE else View.GONE
         val files = if (privateMode) History.list(this, History.ALL, includePrivate = true, onlyPrivate = true)
-                    else History.list(this, if (favOnly) History.FAV else History.ALL, modelFilter, loraFilter, apiOnly, category = catFilter, uncategorized = uncategorized)
+                    else History.list(this, if (favOnly) History.FAV else History.ALL, modelFilter, loraFilter, apiOnly, category = catFilter, uncategorized = uncategorized, specific = modelSpecific)
+        currentFiles = files
         adapter.selecting = selecting
         adapter.sel = sel.toSet()
         adapter.submit(files.take(shown), files.size > shown, files.size - shown)
@@ -169,7 +198,7 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
     fun act3(label: String, on: () -> Unit) = smallBtn(label, on)
     val allBtn = act3(tr(R.string.history_select_all)) {
         val files = if (privateMode) History.list(this, History.ALL, includePrivate = true, onlyPrivate = true)
-                    else History.list(this, if (favOnly) History.FAV else History.ALL, modelFilter, loraFilter, apiOnly, category = catFilter, uncategorized = uncategorized)
+                    else History.list(this, if (favOnly) History.FAV else History.ALL, modelFilter, loraFilter, apiOnly, category = catFilter, uncategorized = uncategorized, specific = modelSpecific)
         if (sel.size == files.size) sel.clear() else { sel.clear(); sel.addAll(files) }
         fill()
     }
@@ -212,7 +241,8 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
     }
     // 多选分享：打成 ZIP 再分享（ColorOS 的 chooser 对 SEND_MULTIPLE 经常不弹）
     val shareBtn = act3(tr(R.string.share)) { shareZip(sel) { selecting = false; sel.clear(); fill() } }
-    val zipBtn = act3("ZIP") { shareZip(sel) { selecting = false; sel.clear(); fill() } }
+    // 多选保存：选中的图存进手机相册（Pictures/Kroma，与单张预览的「保存」同一条路）
+    val zipBtn = act3(tr(R.string.save)) { saveSelection(sel) { selecting = false; sel.clear(); fill() } }
     for ((i, v) in listOf(allBtn, favBtn, moveBtn, delBtn, shareBtn, zipBtn).withIndex()) {
         bar.addView(v, LinearLayout.LayoutParams(0, px(38), 1f).apply { if (i > 0) marginStart = px(5) })
     }
@@ -220,6 +250,28 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
     dlg.setContentView(root)
     dlg.show()
     fill()
+}
+
+/** 多选保存到相册：逐张走 export()（MediaStore → Pictures/Kroma），完成后提示成功张数 */
+private fun MainActivity.saveSelection(files: Collection<File>, after: () -> Unit) {
+    if (files.isEmpty()) return
+    val list = ArrayList(files)
+    Thread {
+        var ok = 0
+        for (f in list) if (runCatching { export(f) }.getOrNull() != null) ok++
+        runOnUiThread {
+            android.widget.Toast.makeText(this, tr(R.string.saved_to_gallery, ok), android.widget.Toast.LENGTH_SHORT).show()
+            after()
+        }
+    }.start()
+}
+
+/** 当前正在用的具体模型名（与历史元数据里的具体模型同口径：微调名优先，否则内置模型名） */
+private fun MainActivity.currentModelSpecific(): String {
+    val kind = loraModel
+    val ft = if (Custom.isFineTune(models.root, kind)) Advanced.custom(kind) else ""
+    if (ft.isNotEmpty()) return ft
+    return (ModelKind.of(kind)?.full ?: ModelKind.family(kind)) + (if (kind == "anima") " ${MainActivity.animaVer}" else "")
 }
 
 /** 把选中的图片打成 ZIP，用系统分享发出去 */
@@ -254,18 +306,18 @@ private fun MainActivity.chip(label: String): TextView = TextView(this).apply {
     background = round(FIELD, 12); setTextColor(MUTED)
 }
 
-/** 单张预览：整体滚动（图片 + 信息 + 按钮一起滚） */
-internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit) {
-    val bmp = BitmapFactory.decodeFile(f.path) ?: return
-    val m = History.meta(f)
+/** 单张预览：整体滚动（图片 + 信息 + 按钮一起滚）；左右滑动看上一张/下一张 */
+internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblings: List<File> = emptyList()) {
+    val list = if (siblings.any { it.path == f.path }) siblings else listOf(f)
+    var at = list.indexOfFirst { it.path == f.path }.coerceAtLeast(0)
     val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
     val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK); fitsSystemWindows = true }
     val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    val img = ImageView(this).apply { setImageBitmap(bmp); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER }
+    val img = ImageView(this).apply { adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER }
     col.addView(img, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     val info = TextView(this).apply {
         setTextColor(Color.argb(235, 255, 255, 255)); textSize = 12f; setLineSpacing(0f, 1.15f)
-        setPadding(px(14), px(8), px(14), px(8)); text = historyInfo(m)
+        setPadding(px(14), px(8), px(14), px(8))
     }
     col.addView(info)
 
@@ -274,15 +326,17 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit) {
         textSize = 10f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         gravity = android.view.Gravity.CENTER; setPadding(px(2), 0, px(2), 0); includeFontPadding = false
     }
+    var cur = f
+    var curMeta = History.meta(cur)
     val copy = act(tr(R.string.history_copy_prompt)) {
-        getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("prompt", m.optString("prompt", "")))
+        getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("prompt", curMeta.optString("prompt", "")))
         android.widget.Toast.makeText(this, tr(R.string.history_copied), android.widget.Toast.LENGTH_SHORT).show()
     }
-    val fav = act(if (History.fav(f)) tr(R.string.history_faved) else tr(R.string.history_fav)) {
-        History.setFav(f, !History.fav(f)); dlg.dismiss(); onChanged()
+    val fav = act(if (History.fav(cur)) tr(R.string.history_faved) else tr(R.string.history_fav)) {
+        History.setFav(cur, !History.fav(cur)); dlg.dismiss(); onChanged()
     }
     val save = act(tr(R.string.save)) {
-        runCatching { export(f) }
+        runCatching { export(cur) }
             .onSuccess { android.widget.Toast.makeText(this, tr(R.string.saved), android.widget.Toast.LENGTH_SHORT).show() }
             .onFailure { android.widget.Toast.makeText(this, it.message ?: "error", android.widget.Toast.LENGTH_LONG).show() }
     }
@@ -290,33 +344,60 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit) {
     val cls = act(tr(R.string.priv_move)) {
         val names = listOf(tr(R.string.priv_title), "写实", "动漫", "3D", "NSFW", tr(R.string.cls_uncat))
         AlertDialog.Builder(this).setTitle(tr(R.string.priv_move)).setItems(names.toTypedArray()) { _, k ->
+            val file = cur
             when (k) {
-                0 -> PrivateAlbum.markPrivate(f, true)                    // 隐私：加标记
+                0 -> PrivateAlbum.markPrivate(file, true)                    // 隐私：加标记
                 in 1..4 -> {
                     val cat = listOf("", AlbumClassify.PHOTO, AlbumClassify.ANIME, AlbumClassify.THREE_D, AlbumClassify.NSFW)[k]
-                    if (AlbumClassify.moveTo(f, cat, History.dir(this))) PrivateAlbum.markPrivate(f, false)
+                    if (AlbumClassify.moveTo(file, cat, History.dir(this))) PrivateAlbum.markPrivate(file, false)
                 }
                 else -> {                                                 // 未分类：放回 history 根目录，同时移出隐私相册
-                    val dst = File(History.dir(this), f.name)
-                    if (f.parentFile != History.dir(this)) {
-                        runCatching { f.renameTo(dst).also { ok -> if (ok) File(f.parentFile, f.nameWithoutExtension + ".json").renameTo(File(History.dir(this), f.nameWithoutExtension + ".json")) } }
+                    val dst = File(History.dir(this), file.name)
+                    if (file.parentFile != History.dir(this)) {
+                        runCatching { file.renameTo(dst).also { ok -> if (ok) File(file.parentFile, file.nameWithoutExtension + ".json").renameTo(File(History.dir(this), file.nameWithoutExtension + ".json")) } }
                         AlbumClassify.setCategory(dst, AlbumClassify.NONE)
-                    } else AlbumClassify.setCategory(f, AlbumClassify.NONE)
-                    PrivateAlbum.markPrivate(if (dst.isFile) dst else f, false)
+                    } else AlbumClassify.setCategory(file, AlbumClassify.NONE)
+                    PrivateAlbum.markPrivate(if (dst.isFile) dst else file, false)
                     History.invalidate()
                 }
             }
             dlg.dismiss(); onChanged()
         }.setNegativeButton(tr(R.string.cancel), null).show().also { it.setCanceledOnTouchOutside(false) }
     }
-    val del = act(tr(R.string.tr_delete_ok)) { History.delete(f); dlg.dismiss(); onChanged() }
+    val del = act(tr(R.string.tr_delete_ok)) { History.delete(cur); dlg.dismiss(); onChanged() }
     for ((i, v) in listOf(copy, fav, save, cls, del).withIndex()) {
         bar.addView(v, LinearLayout.LayoutParams(0, px(40), 1f).apply { if (i > 0) marginStart = px(4) })
     }
     col.addView(bar)
-    col.addView(button(tr(R.string.close)) { dlg.dismiss() }.apply { setTextSize(11f); minHeight = 0; minimumHeight = 0 },
+    col.addView(button(tr(R.string.close)) { dlg.dismiss() }.apply { setTextSize(12f); minHeight = px(46); minimumHeight = px(46) },
         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(px(10), 0, px(10), px(10)) })
-    root.addView(ScrollView(this).apply { addView(col) })
+    val scroll = ScrollView(this).apply { addView(col) }
+    root.addView(scroll)
+
+    fun show(file: File) {
+        cur = file
+        curMeta = History.meta(cur)
+        val bmp = BitmapFactory.decodeFile(file.path)
+        if (bmp != null) img.setImageBitmap(bmp)
+        info.text = historyInfo(curMeta)
+        fav.text = if (History.fav(cur)) tr(R.string.history_faved) else tr(R.string.history_fav)
+    }
+    show(f)
+
+    // 左右滑动换图（单指横向滑动；纵向仍交给 ScrollView 滚内容）
+    val gd = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: android.view.MotionEvent): Boolean = true
+        override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
+            if (e1 == null) return false
+            val dx = e2.x - e1.x; val dy = e2.y - e1.y
+            if (Math.abs(dx) < Math.abs(dy) * 1.2 || Math.abs(dx) < px(70)) return false
+            if (dx < 0) { if (at + 1 < list.size) { at++; show(list[at]) } }
+            else { if (at > 0) { at--; show(list[at]) } }
+            return true
+        }
+    })
+    scroll.setOnTouchListener { _, e -> gd.onTouchEvent(e); false }
+
     dlg.setContentView(root)
     dlg.show()
 }
@@ -369,7 +450,20 @@ internal class HistAdapter(private val act: MainActivity, private val l: Listene
     var hiddenCount = 0                       // 未显示的张数（按钮文字用）
     class VH(val v: android.view.View) : androidx.recyclerview.widget.RecyclerView.ViewHolder(v)
 
-    fun submit(list: List<File>, more: Boolean, hidden: Int) { items = list; hasMore = more; hiddenCount = hidden; notifyDataSetChanged() }
+    fun submit(list: List<File>, more: Boolean, hidden: Int) {
+        val old = items; val oldMore = hasMore
+        val prefix = old.isNotEmpty() && list.size >= old.size && list[0] == old[0] && list[old.size - 1] == old.last()
+        items = list; hasMore = more; hiddenCount = hidden
+        if (!prefix) { notifyDataSetChanged(); return }
+        val added = list.size - old.size
+        if (added > 0) {
+            notifyItemRangeInserted(old.size, added)
+            if (oldMore && more) notifyItemChanged(list.size)          // 末尾的「加载更多」计数变了
+            else if (oldMore && !more) notifyItemRemoved(list.size)
+            else if (!oldMore && more) notifyItemInserted(list.size)
+        } else if (oldMore != more) notifyDataSetChanged()
+        else if (more) notifyItemChanged(list.size)
+    }
 
     override fun getItemCount() = items.size + if (hasMore) 1 else 0
     override fun getItemViewType(position: Int) = if (position < items.size) 0 else 1
@@ -401,14 +495,16 @@ internal class HistAdapter(private val act: MainActivity, private val l: Listene
         }
         val f = items[position]
         val iv = h.v as android.widget.ImageView
-        iv.tag = f
-        iv.setImageBitmap(null)
+        val same = iv.tag === f
+        if (!same) { iv.tag = f; iv.setImageBitmap(null) }
         iv.background = act.round(if (selecting && sel.contains(f)) act.ACCENT else act.CARD, 10)
         iv.setOnClickListener { l.onClick(f) }
         iv.setOnLongClickListener { l.onLong(f); true }
         History.thumbAsync(f) { b ->
             if (b != null && iv.tag === f) iv.setImageBitmap(b)
         }
+        // 预取下一屏的缩略图：快滑时图已经在内存里
+        for (d in intArrayOf(3, 6)) items.getOrNull(position + d)?.let { History.prefetch(it) }
     }
 
 }

@@ -739,7 +739,6 @@ internal fun MainActivity.buttons() {
     saveBtn.isEnabled = shownWaits && !running
     saveBtn.text = if (lastFile != null && !shownWaits) tr(R.string.saved) else tr(R.string.save)
     val song = loraModel == "yue"                          // the song's screen shows none of the picture's own controls
-    saveAllBtn.visibility = if (n > 1 && !song) View.VISIBLE else View.GONE; saveAllBtn.isEnabled = !running; saveAllBtn.text = tr(R.string.save_n, n)
     if (song) reportTv?.visibility = View.GONE
     if (pagerReady) { pager.visibility = if (shots.size > 1 && !song) View.VISIBLE else View.GONE; pagerTv.text = "${shotAt + 1} / ${shots.size}" }
 }
@@ -774,12 +773,6 @@ internal fun MainActivity.saveShown() {
 
 /** the file picked for "save as": the picture on screen written into it */
 
-
-internal fun MainActivity.saveAll() {
-    val files = synchronized(pending) { pending.toList().also { pending.clear() } }
-    val done = files.count { export(it) != null }
-    Logs.add("saved $done of ${files.size} to the gallery"); status(tr(R.string.saved_to_gallery, done)); buttons()
-}
 
 /**
  * Reporting a picture the model should not have made, without leaving the app (app stores ask this of apps that generate

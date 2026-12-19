@@ -1,5 +1,6 @@
 package dev.kroma.open
 
+import android.app.Dialog
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.Drawable
@@ -17,6 +18,17 @@ import android.widget.TextView
 /* MainActivity: the widgets that are more than a line each -- the touch ripple, an on/off switch and a dropdown. */
 
 /** [content] with a ripple over it while it is touched. The shape of the ripple follows the content's. */
+/** 系统栏底色：暗色模式纯黑（ROM 主题色会被无视、状态栏画成白色），浅色模式跟页面背景。 */
+internal fun MainActivity.themeSystemBars() {
+    val c = if (Look.light) Look.bg else android.graphics.Color.BLACK
+    window?.let { w -> w.setStatusBarColor(c); w.setNavigationBarColor(c) }
+}
+
+internal fun Dialog.themeSystemBars() {
+    val c = if (Look.light) Look.bg else android.graphics.Color.BLACK
+    window?.let { w -> w.setStatusBarColor(c); w.setNavigationBarColor(c) }
+}
+
 internal fun MainActivity.ripple(content: Drawable, radius: Int = 14): RippleDrawable {
     val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = px(radius).toFloat() }
     return RippleDrawable(ColorStateList.valueOf(Look.touch), content, mask)

@@ -247,8 +247,10 @@ internal fun MainActivity.chatDialog() {
             val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inPreferredConfig = android.graphics.Bitmap.Config.RGB_565 })
             if (bmp != null) {
                 img.setImageBitmap(bmp); img.visibility = View.VISIBLE
-            // 点图片 → 历史单张预览（复制提示词/收藏/保存/移入分类/删除等底部操作齐全）
-            img.setOnClickListener { if (f.isFile) openHistoryFile(f, { }, History.list(act)) }
+            // 点图片 → 历史单张预览（复制提示词/收藏/保存/移入分类/删除等底部操作齐全）；删了图回来同步清卡片
+            img.setOnClickListener { if (f.isFile) openHistoryFile(f, {
+                if (!f.isFile) { img.setImageDrawable(null); img.visibility = android.view.View.GONE; status.text = "图片已删除" }
+            }, History.list(act)) }
             }
             status.text = "已生成 · 点图片可放大 / 保存等"
         }

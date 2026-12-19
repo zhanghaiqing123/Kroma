@@ -38,6 +38,7 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
     var shown = 60
     var currentFiles: List<File> = emptyList()
     val sel = LinkedHashSet<File>()
+    dlg.themeSystemBars()   // 相册页状态栏：暗色纯黑
     val root = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setBackgroundColor(BG); fitsSystemWindows = true
         setPadding(px(10), px(12), px(10), px(8))
@@ -311,8 +312,18 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
     val list = if (siblings.any { it.path == f.path }) siblings else listOf(f)
     var at = list.indexOfFirst { it.path == f.path }.coerceAtLeast(0)
     val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
-    dlg.window?.setBackgroundDrawableResource(android.R.color.black)   // 顶部与黑底不搭的空白染成纯黑
-    val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK); fitsSystemWindows = true }
+    runCatching {
+        dlg.window?.let { w ->
+            @Suppress("DEPRECATION") w.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)   // API 35 以下：状态栏整个隐藏
+            w.setStatusBarColor(Color.BLACK); w.setNavigationBarColor(Color.BLACK)
+            w.setBackgroundDrawableResource(android.R.color.black)
+        }
+    }
+    // 新系统强制全面屏时状态栏透明、盖在黑底上：内容顶到最上，不再留白条；只给底部避让导航栏
+    val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
+    root.setOnApplyWindowInsetsListener { v, insets ->
+        v.setPadding(0, 0, 0, insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom); insets
+    }
     val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     val img = ImageView(this).apply { adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER }
     col.addView(img, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -417,7 +428,13 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
 internal fun MainActivity.openHistoryZoom(f: File) {
     val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inPreferredConfig = android.graphics.Bitmap.Config.RGB_565 }) ?: return
     val dlg = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
-    dlg.window?.setBackgroundDrawableResource(android.R.color.black)
+    runCatching {
+        dlg.window?.let { w ->
+            @Suppress("DEPRECATION") w.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)   // API 35 以下：状态栏整个隐藏
+            w.setStatusBarColor(Color.BLACK); w.setNavigationBarColor(Color.BLACK)
+            w.setBackgroundDrawableResource(android.R.color.black)
+        }
+    }
     val zoom = ZoomView(this) { }
     val bar = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
@@ -425,7 +442,10 @@ internal fun MainActivity.openHistoryZoom(f: File) {
         addView(button(tr(R.string.close)) { dlg.dismiss() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
     val root = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK); fitsSystemWindows = true
+        orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK)
+        setOnApplyWindowInsetsListener { v, insets ->
+            v.setPadding(0, 0, 0, insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom); insets
+        }
         addView(android.widget.FrameLayout(this@openHistoryZoom).apply { addView(zoom) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         addView(bar)
     }
@@ -451,7 +471,13 @@ internal fun historyInfo(m: JSONObject): String {
     val cfg = if (m.has("cfg")) " · CFG %.1f".format(m.optDouble("cfg")) else ""
     listOfNotNull(size, steps, m.optString("sampler").takeIf { it.isNotEmpty() }?.let { it + sched + cfg }).takeIf { it.isNotEmpty() }?.let { out.add(it.joinToString(" · ")) }
     if (m.has("seed")) out.add("seed ${m.optLong("seed")}")
-    // 主页预览并入的信息：生成耗时、各阶段用时、生成期间的电池温度变化
+    m.optJSONArray("loras")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { l ->
+        out.add("LoRA ${l.optString("name")} ${l.optInt("pct") / 100.0}")
+    } }
+    val cat = m.optString("category", "")
+    if (cat.isNotEmpty()) out.add("分类：" + AlbumClassify.label(cat))
+    m.optString("turbo").takeIf { it.isNotEmpty() }?.let { out.add("蒸馏对：$it") }
+    out.add(if (m.optString("source") == "api") "来源：端口调用" else "来源：界面生成")
     m.optJSONObject("gen")?.let { g ->
         val sec = g.optDouble("seconds", -1.0)
         if (sec >= 0) { val t = Math.round(sec * 10); val s1 = t / 10; out.add("耗时 " + (if (s1 >= 60) "${s1 / 60}:%02d.%d".format(s1 % 60, t % 10) else "$s1.${t % 10}s")) }
@@ -466,24 +492,6 @@ internal fun historyInfo(m: JSONObject): String {
             val a = g.optDouble("battery_start_c"); val b = g.optDouble("battery_end_c")
             out.add("电池温度 %.0f→%.0f°C（Δ%.0f，均值 %.0f）".format(a, b, b - a, g.optDouble("battery_avg_c")))
         }
-    }
-    m.optString("turbo").takeIf { it.isNotEmpty() }?.let { out.add("蒸馏对：$it") }
-    m.optJSONArray("loras")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { l ->
-        out.add("LoRA ${l.optString("name")} ${l.optInt("pct") / 100.0}")
-    } }
-    val cat = m.optString("category", "")
-    if (cat.isNotEmpty()) out.add("分类：" + AlbumClassify.label(cat))
-    m.optString("turbo").takeIf { it.isNotEmpty() }?.let { out.add("蒸馏对：$it") }
-    out.add(if (m.optString("source") == "api") "来源：端口调用" else "来源：界面生成")
-    m.optJSONObject("gen")?.let { g ->
-        val stage = ArrayList<String>()
-        g.optDouble("text_encoder_s", -1.0).takeIf { it >= 0 }?.let { stage.add("编码 %.1fs".format(it)) }
-        g.optInt("prompt_tokens", 0).takeIf { it > 0 }?.let { stage.add("${it} tokens") }
-        g.optDouble("refiner_s", -1.0).takeIf { it >= 0 }?.let { stage.add("refiner %.1fs".format(it)) }
-        g.optDouble("dit_s", -1.0).takeIf { it >= 0 }?.let { stage.add("DiT %.1fs".format(it)) }
-        g.optDouble("vae_s", -1.0).takeIf { it >= 0 }?.let { stage.add("VAE %.1fs".format(it)) }
-        g.optDouble("seconds", -1.0).takeIf { it >= 0 }?.let { stage.add("总时长 %.1fs".format(it)) }
-        if (stage.isNotEmpty()) out.add("阶段：" + stage.joinToString(" · "))
     }
     if (m.has("time")) out.add(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(m.optLong("time"))))
     val prompt = m.optString("prompt", "").trim()

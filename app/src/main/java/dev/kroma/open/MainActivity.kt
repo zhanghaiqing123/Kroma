@@ -107,6 +107,8 @@ class MainActivity : Activity() {
     /** 历史文件 → 本会话主页缓存图（同一张图的两份：历史持久保存、主页仅本次会话）；历史删除时据此同步移除主页那份 */
     internal val historyShot = java.util.HashMap<File, File>()
     internal fun linkShot(shotCache: File, historyFile: File) { synchronized(historyShot) { historyShot[historyFile] = shotCache } }
+    /** 主页会话图对应的历史文件（没有存历史时为 null）：预览/删除要以历史那份为准，两边才能同步 */
+    internal fun historyTwinOf(shot: File): File? = synchronized(historyShot) { historyShot.entries.firstOrNull { it.value == shot }?.key }
     /** 历史里删了这张：主页会话列表同步移除；它若正显示在主页，就换成剩下的最后一张或清空 */
     internal fun removeShotForHistory(historyFile: File) {
         val cache = synchronized(historyShot) { historyShot.remove(historyFile) } ?: return
@@ -123,7 +125,7 @@ class MainActivity : Activity() {
             if (wasShown) showShot((i - 1).coerceAtLeast(0), force = true) else buttons()
         }
     }
-    internal lateinit var pager: LinearLayout; internal lateinit var pagerTv: TextView; internal lateinit var saveAllBtn: Button
+    internal lateinit var pager: LinearLayout; internal lateinit var pagerTv: TextView
     internal lateinit var saveBtn: Button
     internal lateinit var tempTv: TextView
     internal var graph: Graph.G? = null                 // the node graph on screen (extended mode), null on the plain screen
@@ -453,6 +455,7 @@ class MainActivity : Activity() {
             val light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
             window.decorView.systemUiVisibility = if (Look.light) light else 0
         }
+        themeSystemBars()   // 状态栏/导航栏底色：暗色纯黑（ROM 无视主题色时残留的白色顶条）
         Logs.init(this); Lang.load(this); models = Models(this)
         LoraBrowse.apiKey = prefs.getString("civitai_key", null)
         // debug builds only: a files/no_filter marker turns the prompt and picture checks off
@@ -1074,7 +1077,6 @@ class MainActivity : Activity() {
             generate(List(count) { Job(prompt, steps(), seed0?.plus(it), w, h, model.id, loraList(model.id), raw = styleRaw) })
         }
         saveBtn = button(tr(R.string.save)) { saveShown() }
-        saveAllBtn = button("") { saveAll() }.apply { visibility = View.GONE }
         // more pictures than one: the arrows page through this session's pictures (swiping the picture does the same)
         pagerTv = note("", 13f).apply { gravity = Gravity.CENTER }
         pager = row(button("‹") { showShot(shotAt - 1) }, pagerTv, button("›") { showShot(shotAt + 1) }).apply { visibility = View.GONE }
@@ -1088,8 +1090,11 @@ class MainActivity : Activity() {
                 return true
             }
         })
-        // 主页预览并入历史单张预览：同一套放大与操作（用此设置/分享/收藏/保存/分类/删除）
-        img.setOnClickListener { lastFile?.takeIf { f -> f.isFile }?.let { f -> openHistoryFile(f, { refresh() }, History.list(this)) } }
+        // 主页预览并入历史单张预览：同一套放大与操作。以历史孪生文件为准（没有才用会话缓存），
+        // 这样预览里删除/收藏会走 History.delete → 自动同步删掉主页这份缓存并刷新会话图
+        img.setOnClickListener { lastFile?.takeIf { f -> f.isFile }?.let { f ->
+            openHistoryFile(historyTwinOf(f) ?: f, { refresh() }, History.list(this))
+        } }
         loraBtn = button("") { if (!running) loraDialog(promptEt) }; loraLabel()
         // Krea 2 / Anima: a start picture (img2img) and how much of it is redrawn: the steps before that are skipped, the picture noised to where they end
         imgStartBtn = button(startLabel()) {
@@ -1212,7 +1217,7 @@ class MainActivity : Activity() {
                 card(stepsTv, stepsSb, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, sumRow, sumSb, ratioSw, loraBtn!!, startModeRow!!, imgStartBtn!!, startThumbs!!, keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!,
                     line(field(seedEt), seedBtn), countRow, fromPicture, yueLenBtn!!),
                 // 生成按钮在底部固定栏
-                memTv, statusTv, tempTv, bar, songBox, grid, img, lockTv, askTv, reportTv!!, pager, saveRow, upRow, saveAllBtn,
+                memTv, statusTv, tempTv, bar, songBox, grid, img, lockTv, askTv, reportTv!!, pager, saveRow, upRow,
                 extendedDrawer().takeIf { Advanced.on }
             ).toTypedArray()))
         }

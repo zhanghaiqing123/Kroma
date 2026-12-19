@@ -209,9 +209,8 @@ internal fun MainActivity.chatDialog() {
             setText(cur); minLines = 3; gravity = Gravity.TOP; setTextSize(13f)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         })
-        flingBoost(et, 3f)
         AlertDialog.Builder(this).setTitle("临时修改提示词")
-            .setView(column(note("只对这次生成生效，不改动对话记录。"), et))
+            .setView(ScrollView(this).apply { addView(column(note("只对这次生成生效，不改动对话记录。"), et)) })
             .setPositiveButton("确定") { _, _ ->
                 val t = et.text.toString().trim(); if (t.isNotEmpty()) onDone(t)
             }
@@ -381,9 +380,8 @@ internal fun MainActivity.chatDialog() {
                 setText(old.text); minLines = 4; gravity = Gravity.TOP
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             })
-            flingBoost(et, 3f)
             AlertDialog.Builder(this).setTitle("编辑消息")
-                .setView(et)
+                .setView(ScrollView(this).apply { addView(column(et)) })
                 .setPositiveButton("保存") { _, _ ->
                     val nt = et.text.toString().trim()
                     conv.messages[mi] = old.copy(text = nt)
@@ -636,14 +634,13 @@ private fun MainActivity.chatPresetEditDialog(id: String?, after: () -> Unit) {
         hint = "OpenAI 兼容的 messages 模板（JSON 数组）"
         minLines = 10; gravity = Gravity.TOP; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         setTextSize(12f)
-    })
-    flingBoost(jsonEt, 2.5f)
+    })   // 高度跟随内容（不设 maxLines）：整个编辑页一起滚，框内不再单独滚动
     val err = note("", 11f)
     val d = AlertDialog.Builder(act).setTitle(if (old == null) "新建预设" else "编辑预设")
-        .setView(column(
+        .setView(ScrollView(act).apply { addView(column(
             note("名称", 12f), nameEt,
             note("messages 模板（JSON 数组；content 里可用 \$0 本次输入 / \$名字 变量；裸 \$1=上一轮、\$2[=N]=更早 N 轮，单独占一个元素位、前后逗号可有可无，会展开成真实的 user/assistant 消息流；字符串里的 \$1/\$2 仍按旧文本方式展开）", 12f).apply { setPadding(0, px(8), 0, 0) },
-            jsonEt, err))
+            jsonEt, err)) })
         .setPositiveButton("保存") { _, _ ->
             val name = nameEt.text.toString().trim().ifEmpty { "预设" }
             val txt = jsonEt.text.toString().trim()
@@ -691,7 +688,7 @@ private fun MainActivity.chatVarEditDialog(key0: String, value0: String, after: 
     val kEt = field(EditText(this).apply { setText(key0); hint = "变量名（字母/数字/下划线，或中文用 \${} 引用）"; setSingleLine() })
     val vEt = field(EditText(this).apply { setText(value0); hint = "值"; minLines = 2; gravity = Gravity.TOP; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE })
     val d = AlertDialog.Builder(this).setTitle(if (key0.isEmpty()) "添加变量" else "编辑变量")
-        .setView(column(note("名称", 12f), kEt, note("值", 12f).apply { setPadding(0, px(8), 0, 0) }, vEt))
+        .setView(ScrollView(this).apply { addView(column(note("名称", 12f), kEt, note("值", 12f).apply { setPadding(0, px(8), 0, 0) }, vEt)) })
         .setPositiveButton("保存") { _, _ ->
             val k = kEt.text.toString().trim().removePrefix("$")
             if (k.isNotEmpty()) { val m = ChatStore.vars(this); m[k] = vEt.text.toString(); ChatStore.saveVars(this, m) }
@@ -795,7 +792,7 @@ internal fun MainActivity.chatConfigDialog(after: () -> Unit) {
 private fun MainActivity.chatNumForm(title: String, v: String, on: (String) -> Unit) = chatTextForm(title, v, on)
 private fun MainActivity.chatMultiForm(title: String, v: String, on: (String) -> Unit) {
     val et = field(EditText(this).apply { setText(v); minLines = 4; gravity = Gravity.TOP; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE })
-    AlertDialog.Builder(this).setTitle(title).setView(et)
+    AlertDialog.Builder(this).setTitle(title).setView(ScrollView(this).apply { addView(column(et)) })
         .setPositiveButton("保存") { _, _ -> on(et.text.toString().trim()) }
         .setNegativeButton(tr(R.string.cancel), null).show().also { it.window?.setBackgroundDrawable(round(CARD, 20)) }
 }

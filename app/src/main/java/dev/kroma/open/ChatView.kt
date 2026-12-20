@@ -217,6 +217,56 @@ internal fun MainActivity.chatDialog() {
             .setNegativeButton(tr(R.string.cancel), null).show().also { it.window?.setBackgroundDrawable(round(CARD, 20)) }
     }
 
+    /** 发出一次对话请求并追加回复（发送按钮与「重新生成」共用） */
+    fun fire(myConv: ChatStore.Conv, text: String, imgs: List<String>, history: List<ChatEngine.Round>) {
+        sending = true
+        sendSeg.isEnabled = false; sendSeg.isClickable = false; sendSeg.setTextColor(MUTED); sendSeg.alpha = 0.5f
+        rebuild()
+        statusLine.text = "模型输出中…"
+        val useStream = ChatStore.stream(act)
+        setLive(if (useStream) "" else null)
+        Thread {
+            val vars = ChatStore.vars(act)
+            val tpl = ChatStore.preset(act)?.msgs ?: ChatStore.defaultPresetMsgs()
+            val msgs = ChatEngine.buildMessages(tpl, text, history, ChatStore.rounds(act), vars, imgs, ChatStore.vision(act))
+            val reply = if (msgs == null) null
+            else if (useStream) ChatEngine.cloudChatStream(act, msgs, { acc ->
+                runOnUiThread { if (dlg.isShowing && conv === myConv) setLive(acc) }
+            }, Logs::add)
+            else ChatEngine.cloudChat(act, msgs, Logs::add)
+            runOnUiThread {
+                sending = false
+                sendSeg.isEnabled = true; sendSeg.isClickable = true; sendSeg.setTextColor(ACCENT); sendSeg.alpha = 1f
+                setLive(null)
+                if (reply == null) {
+                    statusLine.text = "请求失败：检查网络 / 独立 LLM 配置 / 预设 JSON（详情见日志）"
+                    tokenLine()
+                } else {
+                    statusLine.text = ""
+                    myConv.messages.add(ChatStore.Msg("assistant", reply, emptyList(), System.currentTimeMillis()))
+                    ChatStore.save(act, myConv)
+                    if (conv === myConv) { rebuild(); tokenLine() }
+                }
+            }
+        }.start()
+    }
+
+    /** 重新生成最后一条 AI 回复：去掉这条回复（及其后的消息），用它前面的最后一条用户消息重发 */
+    fun regenerate(mi: Int) {
+        if (sending) return
+        if (running) { Toast.makeText(act, "正在生图，等这张完成再发", Toast.LENGTH_SHORT).show(); return }
+        val c0 = conv
+        if (mi !in c0.messages.indices || c0.messages[mi].role == "user") return
+        val ui = (mi - 1 downTo 0).firstOrNull { c0.messages[it].role == "user" }
+        if (ui == null) { Toast.makeText(act, "这条回复前没有用户消息", Toast.LENGTH_SHORT).show(); return }
+        val text = c0.messages[ui].text
+        val imgs = c0.messages[ui].images
+        while (c0.messages.size > ui + 1) c0.messages.removeAt(c0.messages.size - 1)
+        ChatStore.save(act, c0)
+        val history = ChatEngine.roundsOf(c0.messages.dropLast(1))
+        fire(c0, text, imgs, history)
+    }
+
     /** 生成卡片：<lora_img> 内容 → 提示词 + 生成按钮 + 进度 + 原图 */
     fun genCard(container: LinearLayout, prompt0: String, mi: Int, cardIdx: Int) {
         var prompt = prompt0
@@ -333,17 +383,20 @@ internal fun MainActivity.chatDialog() {
             bubble.addView(iv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(6) })
         }
         fun menu() {
+            val items = ArrayList(listOf("编辑", "删除", "复制文本"))
+            if (!user && mi == conv.messages.size - 1) items.add("重新生成")   // 只有最后一条 AI 回复给重新生成
             AlertDialog.Builder(act).setTitle(if (user) "用户消息" else "模型回复")
-                .setItems(arrayOf("编辑", "删除", "复制文本")) { _, which ->
-                    when (which) {
-                        0 -> editMsg(mi)
-                        1 -> AlertDialog.Builder(act).setMessage("删除这条消息？")
+                .setItems(items.toTypedArray()) { _, which ->
+                    when (items[which]) {
+                        "编辑" -> editMsg(mi)
+                        "删除" -> AlertDialog.Builder(act).setMessage("删除这条消息？")
                             .setPositiveButton("删除") { _, _ ->
                                 if (mi in conv.messages.indices) {
                                     conv.messages.removeAt(mi); ChatStore.save(act, conv); rebuild(); tokenLine()
                                 }
                             }
                             .setNegativeButton(tr(R.string.cancel), null).show()
+                        "重新生成" -> regenerate(mi)
                         else -> {
                             getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("chat", m.text))
                             Toast.makeText(act, tr(R.string.history_copied), Toast.LENGTH_SHORT).show()
@@ -466,37 +519,7 @@ internal fun MainActivity.chatDialog() {
                     if (myConv.title == "新对话" && text.isNotEmpty()) myConv.title = text.take(24)
                     ChatStore.save(this, myConv)
                     pendingImages.clear(); refreshAttach(); inEt.setText("")
-                    sending = true
-                    sendSeg.isEnabled = false; sendSeg.isClickable = false; sendSeg.setTextColor(MUTED); sendSeg.alpha = 0.5f
-                    rebuild()
-                    statusLine.text = "模型输出中…"
-                    val useStream = ChatStore.stream(act)
-                    setLive(if (useStream) "" else null)
-                    Thread {
-                        val vars = ChatStore.vars(act)
-                        val tpl = ChatStore.preset(act)?.msgs ?: ChatStore.defaultPresetMsgs()
-                        val history = ChatEngine.roundsOf(myConv.messages.dropLast(1))
-                        val msgs = ChatEngine.buildMessages(tpl, text, history, ChatStore.rounds(act), vars, userMsg.images, ChatStore.vision(act))
-                        val reply = if (msgs == null) null
-                        else if (useStream) ChatEngine.cloudChatStream(act, msgs, { acc ->
-                            runOnUiThread { if (dlg.isShowing && conv === myConv) setLive(acc) }
-                        }, Logs::add)
-                        else ChatEngine.cloudChat(act, msgs, Logs::add)
-                        runOnUiThread {
-                            sending = false
-                            sendSeg.isEnabled = true; sendSeg.isClickable = true; sendSeg.setTextColor(ACCENT); sendSeg.alpha = 1f
-                            setLive(null)
-                            if (reply == null) {
-                                statusLine.text = "请求失败：检查网络 / 独立 LLM 配置 / 预设 JSON（详情见日志）"
-                                tokenLine()
-                            } else {
-                                statusLine.text = ""
-                                myConv.messages.add(ChatStore.Msg("assistant", reply, emptyList(), System.currentTimeMillis()))
-                                ChatStore.save(act, myConv)
-                                if (conv === myConv) { rebuild(); tokenLine() }
-                            }
-                        }
-                    }.start()
+                    fire(myConv, text, userMsg.images, ChatEngine.roundsOf(myConv.messages.dropLast(1)))
                 } else Toast.makeText(act, "正在生图，等这张完成再发", Toast.LENGTH_SHORT).show()
             } else Toast.makeText(act, "先输入内容或添加图片", Toast.LENGTH_SHORT).show()
         }
@@ -614,8 +637,13 @@ internal fun MainActivity.chatPresetsDialog(after: () -> Unit, preview: (String)
             colBtn("预览") { chatPresetPreview(t.name, preview(t.msgs)) }
             colBtn("编辑") { chatPresetEditDialog(t.id) { fill(); after() } }
             colBtn("删", red = true) {
-                val list = ChatStore.presets(act).filterNot { it.id == t.id }.ifEmpty { listOf(ChatStore.Preset("default", "绘图助手", ChatStore.defaultPresetMsgs())) }
-                ChatStore.savePresets(act, list, if (ChatStore.presetId(act) == t.id) list.first().id else null); fill(); after()
+                AlertDialog.Builder(act).setTitle("删除预设")
+                    .setMessage("确定删除「${t.name}」？删除后不可恢复。")
+                    .setPositiveButton("删除") { _, _ ->
+                        val list = ChatStore.presets(act).filterNot { it.id == t.id }.ifEmpty { listOf(ChatStore.Preset("default", "绘图助手", ChatStore.defaultPresetMsgs())) }
+                        ChatStore.savePresets(act, list, if (ChatStore.presetId(act) == t.id) list.first().id else null); fill(); after()
+                    }
+                    .setNegativeButton(tr(R.string.cancel), null).show()
             }
             row.addView(col, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = px(4) })
             box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -701,6 +729,52 @@ private fun MainActivity.chatVarEditDialog(key0: String, value0: String, after: 
     d.window?.setBackgroundDrawable(round(CARD, 20))
 }
 
+/** API 组合方案：把 地址+Key+模型 作为一个整体保存，点一下整套切换（方便换供应商/模型） */
+private fun MainActivity.chatProfilesDialog(after: () -> Unit) {
+    val act = this
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(10), px(8), px(10), px(4)) }
+    fun fill() {
+        box.removeAllViews()
+        val curUrl = ChatStore.cloudUrl(this); val curKey = ChatStore.cloudKey(this); val curModel = ChatStore.cloudModel(this)
+        val list = ChatStore.profiles(this)
+        if (list.isEmpty()) box.addView(note("还没有方案。先在配置里把 API 地址 / Key / 模型设好，再点下面的「保存当前为方案」。").apply { setPadding(px(2), px(2), px(2), px(6)) })
+        for (pf in list) {
+            val active = pf.url == curUrl && pf.key == curKey && pf.model == curModel
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(3), 0, px(3)) }
+            row.addView(TextView(this).apply {
+                text = (if (active) "✓ " else "") + pf.name + "\n" + pf.model + " · " + pf.url
+                textSize = 14f; setTextColor(if (active) ACCENT else INK); setPadding(px(10), px(8), px(6), px(8))
+                background = round(FIELD, 10); maxLines = 3; ellipsize = TextUtils.TruncateAt.END
+                setOnClickListener {
+                    prefs.edit().putString("chat_url", pf.url).putString("chat_key", pf.key).putString("chat_model", pf.model).apply()
+                    Toast.makeText(act, "已切换到「${pf.name}」", Toast.LENGTH_SHORT).show()
+                    fill(); after()
+                }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(chatSmallBtn("删") {
+                ChatStore.saveProfiles(act, ChatStore.profiles(act).filterNot { it.name == pf.name }); fill()
+            }.apply { setTextColor(Color.rgb(0xE5, 0x5B, 0x5B)) })
+            box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        box.addView(button("保存当前为方案") {
+            val sug = list.firstOrNull { it.url == curUrl && it.key == curKey && it.model == curModel }?.name ?: "方案${list.size + 1}"
+            chatTextForm("方案名称（同名覆盖）", sug) { name ->
+                val n = name.trim().ifEmpty { "方案${list.size + 1}" }
+                val l = ChatStore.profiles(act).filterNot { it.name == n }.toMutableList()
+                l.add(ChatStore.Profile(n, curUrl, curKey, curModel))
+                ChatStore.saveProfiles(act, l)
+                Toast.makeText(act, "已保存「$n」", Toast.LENGTH_SHORT).show()
+                fill()
+            }
+        }.apply { setTextSize(13f) })
+    }
+    fill()
+    val d = AlertDialog.Builder(this).setTitle("API 组合方案（地址 + Key + 模型）")
+        .setView(ScrollView(this).apply { addView(box) })
+        .setNegativeButton(tr(R.string.close), null).show()
+    d.window?.setBackgroundDrawable(round(CARD, 20))
+}
+
 /** 拉取并选择对话模型（OpenAI 兼容 /models）；拉不到时可手动填写 */
 private fun MainActivity.chatModelPickDialog(after: () -> Unit) {
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(10), px(8), px(10), px(4)) }
@@ -750,6 +824,9 @@ internal fun MainActivity.chatConfigDialog(after: () -> Unit) {
         },
         "LLM 模型（当前 ${ChatStore.cloudModel(this)}）" to {
             chatModelPickDialog { after() }
+        },
+        "API 组合方案（${ChatStore.profiles(this).size} 套，地址+Key+模型一键切换）" to {
+            chatProfilesDialog { after() }
         },
         "流式输出（当前 ${if (ChatStore.stream(this)) "开" else "关"}）" to {
             val v = ChatStore.stream(this)

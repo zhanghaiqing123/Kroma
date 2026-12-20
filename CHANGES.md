@@ -1,5 +1,12 @@
 # Changes in this fork
 
+## v0.12.0-hex.37
+
+- **修预览分享按钮报错（根因：FileProvider 路径配置）**：历史相册/对话生成点开预览后的「分享」抛 "Failed to find configured root that contains /data/data/dev.kroma.open.hex/…"——`share_paths.xml` 只配了 `cache-path`，而历史图片在 `filesDir/history`，FileProvider 找不到匹配 root。新增 `files-path` + external 各路径 + `root-path` 兜底（任意路径都能分享）；相册多选打包的 ZIP 本来就在 cache 目录、不受影响。
+- **对话式生成「重新生成」**：最后一条 AI 回复的三点菜单（气泡长按同款）新增「重新生成」——去掉这条回复，用它前面的最后一条用户消息重发（上下文历史不变）；发送逻辑抽成共用的 `fire()`，普通发送与重新生成走同一条请求/流式/追加回复路径。
+- **预设删除二次确认**：预设列表的「删」先弹确认框（显示预设名，删除后不可恢复），确认才删；删的是当前预设时自动切到列表第一个。
+- **API 组合方案（地址+Key+模型一键切换）**：配置页新增「API 组合方案」入口——把当前 API 地址 / Key / 模型整套保存为命名方案，点方案名即整套应用（✓ 标记当前生效的一套），同名覆盖、「删」移除；存 `chat_profiles`（JSON 数组，kroma prefs），方便多供应商/多模型快速切换。
+
 ## v0.12.0-hex.33 ~ hex.36
 
 - **浅色模式预览页顶部白条（根因定位，hex.36 修复）**：

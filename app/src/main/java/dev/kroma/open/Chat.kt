@@ -196,6 +196,28 @@ object ChatStore {
     fun cloudModel(ctx: Context): String = p(ctx).getString("chat_model", "gpt-4o-mini")?.ifEmpty { "gpt-4o-mini" } ?: "gpt-4o-mini"
     fun cloudExtra(ctx: Context): String = p(ctx).getString("chat_extra", "") ?: ""
 
+    // ── API 组合方案：地址 + Key + 模型 作为一个整体保存/切换（hex.37） ──
+    data class Profile(val name: String, val url: String, val key: String, val model: String)
+
+    fun profiles(ctx: Context): MutableList<Profile> {
+        val out = ArrayList<Profile>()
+        runCatching {
+            val a = JSONArray(p(ctx).getString("chat_profiles", "[]") ?: "[]")
+            for (i in 0 until a.length()) {
+                val o = a.optJSONObject(i) ?: continue
+                out.add(Profile(o.optString("name").ifBlank { "方案${out.size + 1}" },
+                    o.optString("url"), o.optString("key"), o.optString("model")))
+            }
+        }
+        return out
+    }
+
+    fun saveProfiles(ctx: Context, list: List<Profile>) {
+        val a = JSONArray()
+        for (t in list) a.put(JSONObject().put("name", t.name).put("url", t.url).put("key", t.key).put("model", t.model))
+        p(ctx).edit().putString("chat_profiles", a.toString()).apply()
+    }
+
     // ── 各设置项 ──
     fun rounds(ctx: Context): Int = p(ctx).getInt("chat_rounds", 10)          // $2 不带 =N 时的默认轮数
     fun temp(ctx: Context): Float = p(ctx).getFloat("chat_temp", 0.8f)

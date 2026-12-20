@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
+    <!-- 历史/对话图片在 filesDir（/data/data/.../files），不配 files-path 时 getUriForFile 直接抛
+         "Failed to find configured root"——这是预览分享按钮报错的根因；root-path 作兜底覆盖任意路径 -->
     <cache-path name="report" path="." />
+    <files-path name="files" path="." />
+    <external-cache-path name="ext_cache" path="." />
+    <external-files-path name="ext_files" path="." />
+    <external-path name="ext" path="." />
+    <root-path name="root" path="." />
 </paths>

@@ -225,6 +225,7 @@ object ChatStore {
     fun tag(ctx: Context): String = p(ctx).getString("chat_tag", DEFAULT_TAG)?.takeIf { it.isNotBlank() } ?: DEFAULT_TAG
     fun vision(ctx: Context): Boolean = p(ctx).getBoolean("chat_vision", false)
     fun stream(ctx: Context): Boolean = p(ctx).getBoolean("chat_stream", false)
+    fun webSearch(ctx: Context): Boolean = p(ctx).getBoolean("chat_web", false)   // 发送时自动联网搜索（hex.38）
     fun keepConvs(ctx: Context): Int = p(ctx).getInt("chat_keep_convs", 5)
 }
 
@@ -433,6 +434,49 @@ object ChatEngine {
         for (i in 0 until msgs.length()) sb.append(msgs.optJSONObject(i)?.optString("content", "")).append('\n')
         return estimate(ctx, root, sb.toString(), images)
     }
+
+    /**
+     * 联网搜索：DuckDuckGo Lite 的 HTML 结果页（无 SDK、无 key），正则解析标题/链接/摘要，取前 5 条。
+     * 链接多为 /l/?uddg=<URL 编码> 的跳转包壳，解出真实地址。失败返回 null（调用方按无搜索继续）。
+     */
+    fun webSearch(query: String, log: (String) -> Unit): String? = runCatching {
+        val q = java.net.URLEncoder.encode(query.take(200), "UTF-8")
+        val c = (java.net.URL("https://lite.duckduckgo.com/lite/?q=$q").openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "GET"; connectTimeout = 12000; readTimeout = 20000
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36")
+            setRequestProperty("Accept", "text/html,application/xhtml+xml")
+            setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+        }
+        val code = c.responseCode
+        val html = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
+        if (code !in 200..299) throw java.io.IOException("HTTP $code")
+        fun strip(s: String) = Regex("<[^>]*>").replace(s, "")
+            .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+            .replace("&quot;", "\"").replace("&#x27;", "'").replace("&#39;", "'").replace("&nbsp;", " ").trim()
+        val hrefRe = Regex("href=[\"']([^\"']+)[\"']")
+        val links = Regex("<a\\b[^>]*class=['\"]result-link['\"][^>]*>(.*?)</a>", RegexOption.DOT_MATCHES_ALL)
+            .findAll(html).toList()
+        val snips = Regex("<td[^>]*class=['\"]result-snippet['\"][^>]*>(.*?)</td>", RegexOption.DOT_MATCHES_ALL)
+            .findAll(html).map { strip(it.groupValues[1]) }.toList()
+        val out = ArrayList<String>()
+        for ((i, m) in links.withIndex()) {
+            if (out.size >= 5) break
+            val href = hrefRe.find(m.value)?.groupValues?.get(1) ?: continue
+            var url = href
+            Regex("[?&]uddg=([^&]+)").find(href)?.groupValues?.get(1)?.let { uddg ->
+                url = java.net.URLDecoder.decode(uddg, "UTF-8")
+            } ?: run {
+                if (url.startsWith("//")) url = "https:$url"
+                else if (url.startsWith("/")) url = "https://duckduckgo.com$url"
+            }
+            val title = strip(m.groupValues[1])
+            if (title.isEmpty() || !url.startsWith("http")) continue
+            val sn = snips.getOrNull(i)?.take(280).orEmpty()
+            out.add("${out.size + 1}. $title\n   $url" + (if (sn.isNotEmpty()) "\n   $sn" else ""))
+        }
+        if (out.isEmpty()) throw java.io.IOException("没有解析到结果")
+        out.joinToString("\n")
+    }.onFailure { log("web search: ${it.message}") }.getOrNull()
 
     /** 拉取模型列表：GET {base}/models（OpenAI 兼容；有的中转站用 data[].id，有的用 models[]） */
     fun fetchModels(ctx: Context, log: (String) -> Unit): List<String>? {

@@ -213,7 +213,14 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
                 0 -> for (f in files) PrivateAlbum.markPrivate(f, true)
                 in 1..4 -> {
                     val cat = listOf("", AlbumClassify.PHOTO, AlbumClassify.ANIME, AlbumClassify.THREE_D, AlbumClassify.NSFW)[k]
-                    for (f in files) if (AlbumClassify.moveTo(f, cat, History.dir(this))) PrivateAlbum.markPrivate(f, false)
+                    val histDir = History.dir(this)
+                    for (f in files) if (AlbumClassify.moveTo(f, cat, histDir)) {
+                        // 隐私标记要写在新路径上（写旧路径会在原位置残留一份孤儿 json）
+                        AlbumClassify.folders(histDir)[cat]?.let { d ->
+                            val np = File(d, f.name)
+                            if (np.isFile) PrivateAlbum.markPrivate(np, false)
+                        }
+                    }
                 }
                 else -> {
                     val root = History.dir(this)
@@ -330,42 +337,72 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
     }
     var cur = f
     var curMeta = History.meta(cur)
-    // ✨ hex.28：点图片进入放大查看（与主页结果预览同款：双指缩放、单指拖动、双击 1x/3x、点一下显示信息）
+    val items = list.toMutableList()      // 滑动序列：删除后在这里同步增删
+    var syncUi: () -> Unit = {}           // 操作后刷新信息/按钮态（预览不关）
+    fun toastIt(msg: String) = android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
+
+    /** 显示一张图；文件不在了（被移动/删除）给出明确提示，不再留白 */
+    fun show(file: File) {
+        cur = file
+        curMeta = History.meta(cur)
+        val bmp = if (file.isFile) BitmapFactory.decodeFile(file.path) else null
+        if (bmp != null) img.setImageBitmap(bmp) else img.setImageDrawable(null)
+        info.text = if (bmp == null && !file.isFile) "图片不存在（可能已被移动或删除）" else historyInfo(curMeta)
+        syncUi()
+    }
+
+    // ✨ 点图片进入放大查看（与主页结果预览同款：双指缩放、单指拖动、双击 1x/3x、点一下显示信息）
     img.setOnClickListener { if (cur.isFile) openHistoryZoom(cur) }
     val copy = act(tr(R.string.history_copy_prompt)) {
         getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("prompt", curMeta.optString("prompt", "")))
-        android.widget.Toast.makeText(this, tr(R.string.history_copied), android.widget.Toast.LENGTH_SHORT).show()
+        toastIt(tr(R.string.history_copied))
     }
     val fav = act(if (History.fav(cur)) tr(R.string.history_faved) else tr(R.string.history_fav)) {
-        History.setFav(cur, !History.fav(cur)); dlg.dismiss(); onChanged()
+        val v = !History.fav(cur)
+        History.setFav(cur, v)
+        History.invalidate()
+        toastIt(if (v) "已收藏" else "已取消收藏")
+        syncUi()
+        onChanged()
     }
     val save = act(tr(R.string.save)) {
         runCatching { export(cur) }
-            .onSuccess { android.widget.Toast.makeText(this, tr(R.string.saved), android.widget.Toast.LENGTH_SHORT).show() }
+            .onSuccess { toastIt(tr(R.string.saved)) }
             .onFailure { android.widget.Toast.makeText(this, it.message ?: "error", android.widget.Toast.LENGTH_LONG).show() }
     }
-    // 「移入」：隐私 / 写实 / 动漫 / 3D / NSFW / 未分类，一次完成分类与移动
+    // 「移入」：隐私 / 写实 / 动漫 / 3D / NSFW / 未分类 —— 移完不关预览，重指到新路径并提示
     val cls = act(tr(R.string.priv_move)) {
         val names = listOf(tr(R.string.priv_title), "写实", "动漫", "3D", "NSFW", tr(R.string.cls_uncat))
         AlertDialog.Builder(this).setTitle(tr(R.string.priv_move)).setItems(names.toTypedArray()) { _, k ->
             val file = cur
+            val histDir = History.dir(this)
             when (k) {
-                0 -> PrivateAlbum.markPrivate(file, true)                    // 隐私：加标记
+                0 -> { PrivateAlbum.markPrivate(file, true); History.invalidate(); toastIt("已移入隐私相册") }
                 in 1..4 -> {
                     val cat = listOf("", AlbumClassify.PHOTO, AlbumClassify.ANIME, AlbumClassify.THREE_D, AlbumClassify.NSFW)[k]
-                    if (AlbumClassify.moveTo(file, cat, History.dir(this))) PrivateAlbum.markPrivate(file, false)
+                    if (AlbumClassify.moveTo(file, cat, histDir)) {
+                        // 重指到新路径（旧路径已不存在），隐私标记也写在新路径上
+                        AlbumClassify.folders(histDir)[cat]?.let { d ->
+                            val np = File(d, file.name)
+                            if (np.isFile) { cur = np; curMeta = History.meta(cur); PrivateAlbum.markPrivate(np, false) }
+                        }
+                        toastIt("已移入「${AlbumClassify.label(cat)}」")
+                    } else toastIt("移入失败")
                 }
                 else -> {                                                 // 未分类：放回 history 根目录，同时移出隐私相册
-                    val dst = File(History.dir(this), file.name)
-                    if (file.parentFile != History.dir(this)) {
-                        runCatching { file.renameTo(dst).also { ok -> if (ok) File(file.parentFile, file.nameWithoutExtension + ".json").renameTo(File(History.dir(this), file.nameWithoutExtension + ".json")) } }
+                    val dst = File(histDir, file.name)
+                    if (file.parentFile != histDir) {
+                        runCatching { file.renameTo(dst).also { ok -> if (ok) File(file.parentFile, file.nameWithoutExtension + ".json").renameTo(File(histDir, file.nameWithoutExtension + ".json")) } }
                         AlbumClassify.setCategory(dst, AlbumClassify.NONE)
                     } else AlbumClassify.setCategory(file, AlbumClassify.NONE)
                     PrivateAlbum.markPrivate(if (dst.isFile) dst else file, false)
+                    if (dst.isFile) { cur = dst; curMeta = History.meta(cur) }
                     History.invalidate()
+                    toastIt("已移至未分类")
                 }
             }
-            dlg.dismiss(); onChanged()
+            show(cur)      // 刷新信息/按钮态，预览保持打开
+            onChanged()
         }.setNegativeButton(tr(R.string.cancel), null).show().also { it.setCanceledOnTouchOutside(false) }
     }
     val share = act(tr(R.string.share)) {
@@ -375,7 +412,24 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
     }
     // 主页预览并入：把这张图的模型/提示词/尺寸/步数/LoRA 读回主界面
     val useSet = act(tr(R.string.use_these_settings)) { val m = curMeta.toString(); dlg.dismiss(); applyPictureMeta(m) }
-    val del = act(tr(R.string.tr_delete_ok)) { History.delete(cur); dlg.dismiss(); onChanged() }
+    // 删除：切到相邻一张继续预览（没有图了才关），不再直接退出
+    val del = act(tr(R.string.tr_delete_ok)) {
+        val gone = cur
+        History.delete(gone)
+        val idx = items.indexOfFirst { it.path == gone.path }
+        if (idx >= 0) items.removeAt(idx)
+        History.invalidate()
+        if (items.isEmpty()) {
+            toastIt("已删除")
+            dlg.dismiss()
+        } else {
+            if (at >= items.size) at = items.size - 1
+            if (at < 0) at = 0
+            show(items[at])
+            toastIt("已删除，已切换到相邻图片")
+        }
+        onChanged()
+    }
     for ((i, v) in listOf(copy, fav, save, share, useSet, cls, del).withIndex()) {
         bar.addView(v, LinearLayout.LayoutParams(0, px(40), 1f).apply { if (i > 0) marginStart = px(4) })
     }
@@ -385,12 +439,7 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
     val scroll = ScrollView(this).apply { addView(col) }
     root.addView(scroll)
 
-    fun show(file: File) {
-        cur = file
-        curMeta = History.meta(cur)
-        val bmp = BitmapFactory.decodeFile(file.path)
-        if (bmp != null) img.setImageBitmap(bmp)
-        info.text = historyInfo(curMeta)
+    syncUi = {
         fav.text = if (History.fav(cur)) tr(R.string.history_faved) else tr(R.string.history_fav)
         useSet.visibility = if (curMeta.has("width") && curMeta.has("steps")) View.VISIBLE else View.GONE
     }
@@ -403,8 +452,8 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
             if (e1 == null) return false
             val dx = e2.x - e1.x; val dy = e2.y - e1.y
             if (Math.abs(dx) < Math.abs(dy) * 1.2 || Math.abs(dx) < px(70)) return false
-            if (dx < 0) { if (at + 1 < list.size) { at++; show(list[at]) } }
-            else { if (at > 0) { at--; show(list[at]) } }
+            if (dx < 0) { if (at + 1 < items.size) { at++; show(items[at]) } }
+            else { if (at > 0) { at--; show(items[at]) } }
             return true
         }
     })
@@ -492,7 +541,10 @@ internal class HistAdapter(private val act: MainActivity, private val l: Listene
 
     fun submit(list: List<File>, more: Boolean, hidden: Int) {
         val old = items; val oldMore = hasMore
-        val prefix = old.isNotEmpty() && list.size >= old.size && list[0] == old[0] && list[old.size - 1] == old.last()
+        // 公共前缀必须逐项比对：移入分组不改列表长度、只改中间项的路径（File 位置变了），
+        // 只比首尾会漏掉 → 旧路径还绑在缩略图点击上，点开就是空预览（要切分组页才恢复）
+        var prefix = old.isNotEmpty() && list.size >= old.size
+        if (prefix) for (i in old.indices) if (old[i] != list[i]) { prefix = false; break }
         items = list; hasMore = more; hiddenCount = hidden
         if (!prefix) { notifyDataSetChanged(); return }
         val added = list.size - old.size
@@ -517,14 +569,29 @@ internal class HistAdapter(private val act: MainActivity, private val l: Listene
             }
             return VH(tv)
         }
-        val iv = android.widget.ImageView(parent.context).apply {
-            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-            act.let { a -> setPadding(a.px(2), a.px(2), a.px(2), a.px(2)) }
+        // 单元格 = 图片 + 右上角的小徽标（分组名 / 收藏星），徽标尽量小、不抢图片
+        val cell = android.widget.FrameLayout(parent.context).apply {
             layoutParams = android.view.ViewGroup.MarginLayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, act.px(118)).apply {
                 setMargins(act.px(3), act.px(3), act.px(3), act.px(3))
             }
         }
-        return VH(iv)
+        val iv = android.widget.ImageView(parent.context).apply {
+            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            setPadding(act.px(2), act.px(2), act.px(2), act.px(2))
+            layoutParams = android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        cell.addView(iv)
+        val badge = android.widget.TextView(parent.context).apply {
+            textSize = 8f; setTextColor(Color.argb(160, 255, 255, 255)); maxLines = 1
+            background = act.round(Color.argb(48, 0, 0, 0), 6)
+            setPadding(act.px(3), 0, act.px(3), 0)
+            visibility = android.view.View.GONE
+            layoutParams = android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END).apply { marginEnd = act.px(4); topMargin = act.px(4) }
+        }
+        cell.addView(badge)
+        return VH(cell)
     }
 
     override fun onBindViewHolder(h: VH, position: Int) {
@@ -534,12 +601,19 @@ internal class HistAdapter(private val act: MainActivity, private val l: Listene
             return
         }
         val f = items[position]
-        val iv = h.v as android.widget.ImageView
+        val cell = h.v as android.widget.FrameLayout
+        val iv = cell.getChildAt(0) as android.widget.ImageView
+        val badge = cell.getChildAt(1) as android.widget.TextView
         val same = iv.tag === f
         if (!same) { iv.tag = f; iv.setImageBitmap(null) }
         iv.background = act.round(if (selecting && sel.contains(f)) act.ACCENT else act.CARD, 10)
         iv.setOnClickListener { l.onClick(f) }
         iv.setOnLongClickListener { l.onLong(f); true }
+        // 右上角小徽标：分组名 + 收藏星（如「3D⭐」；两者都没有就不显示）
+        val cat = AlbumClassify.category(f)
+        val bt = (if (cat.isNotEmpty()) AlbumClassify.label(cat) else "") + if (History.fav(f)) "⭐" else ""
+        badge.text = bt
+        badge.visibility = if (bt.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
         History.thumbAsync(f) { b ->
             if (b != null && iv.tag === f) iv.setImageBitmap(b)
         }

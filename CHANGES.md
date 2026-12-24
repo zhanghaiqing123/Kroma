@@ -1,5 +1,13 @@
 # Changes in this fork
 
+## v0.12.0-hex.40
+
+- **8081 出图"画完一张就不画了"修复（定位：vivo 系统清理）**：用户日志实锤——`recent exits` 里 24h 内 5 次 `[FORCE STOP] stop ... due to single-cleaner`（vivo 清理器杀进程，stopped 状态下任何东西都拉不活）；且本次会话在同一 pid 内出现 `启动：基础初始化`（Activity 被系统回收后重建），第 5 张画完 26 秒内 Activity 即被回收，之后的请求被 `"not running"` 秒拒。
+- **API 自愈（根治 Activity 回收形态）**：/generate 到达而 `MainActivity.instance == null` 时，自动以 NEW_TASK 拉回 MainActivity（App 已申请悬浮窗权限，后台启动不受 Android 10+ 限制），最多等 6 秒；拉不回来才报错，报错文案含引导（打开 App / 允许显示在其它应用上层）。
+- **全链路日志（补观测短板）**：/generate 到达、busy 拒绝（含 running/api 状态）、bad request、空提示词、任务开始（模型/尺寸/步数）、完成（ok/失败原因）、accept 循环退出——全部写进 App 日志；"没收到请求"与"服务器死了"从此可区分。
+- **脚本自愈（v7.9.1）**：/generate 加 60 秒响应头看门狗（App 被清理/冻结时 headers 永远不到，立刻断开不再无限挂起）；网络类失败（not running / Failed to fetch / aborted 等）弹提示「Metheus 没有响应（可能被系统清理），请点开 App」并 30 秒后自动重试一次；SSE 长读不受看门狗影响（响应头一到即撤销）。
+- **端到端实测（本机）**：/generate 全流程通过（progress→complete，jpeg+阶段耗时）；生成中 /status 正确显示 `busy:true / generating:true`；划卡杀进程形态下脚本会得到明确提示。
+
 ## v0.12.0-hex.39
 
 - **徽标再淡化**：相册缩略图右上角徽标的底色透明度 105→48、文字 215→160，更不显眼。

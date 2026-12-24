@@ -1,6 +1,7 @@
 package dev.kroma.open
 
 import android.content.Context
+import android.content.Intent
 import android.util.Base64
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -56,8 +57,12 @@ object ApiServer {
         running = true
         runner = Thread {
             while (running) {
-                val s = try { server!!.accept() } catch (_: Exception) { break }
-                Thread { runCatching { handle(ctx, s) }.onFailure { Logs.add("api: ${it.message}") } }.apply { isDaemon = true }.start()
+                val s = try { server!!.accept() } catch (e: Exception) {
+                    // 循环退出以前是静默的：事后无法分辨“没收到请求”和“服务器死了”（hex.40）
+                    if (running) Logs.add("api: accept loop ended (${e.message}) — API 已停止接收，重启 App 恢复")
+                    break
+                }
+                Thread { runCatching { handle(ctx, s) }.onFailure { Logs.add("api: handler error: ${it.message}") } }.apply { isDaemon = true }.start()
             }
         }.apply { isDaemon = true; start() }
         Logs.add("api: listening on ${if (lan) "0.0.0.0" else "127.0.0.1"}:$port")
@@ -80,6 +85,7 @@ object ApiServer {
     /** 由 generate() 的 finally 调用 */
     fun finish(ok: Boolean, err: String?) {
         if (active == null) return
+        Logs.add("api: job finished (${if (ok) "ok" else "failed: ${err ?: "no picture"}"})")
         lastError = err
         if (!ok && err == null) lastError = "generation failed"
         active = null
@@ -122,7 +128,10 @@ object ApiServer {
                         out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray()); out.flush()
                     }
                 }
-                method == "POST" && path == "/generate" -> generate(ctx, out, body)
+                method == "POST" && path == "/generate" -> {
+                    Logs.add("api: /generate received")
+                    generate(ctx, out, body)
+                }
                 else -> {
                     out.write("HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 22\r\n\r\n{\"error\":\"not found\"}".toByteArray())
                     out.flush()
@@ -145,12 +154,28 @@ object ApiServer {
     }
 
     private fun generate(ctx: Context, out: BufferedOutputStream, body: ByteArray) {
-        val act = MainActivity.instance
-        if (act == null) { sseError(out, "Metheus-Qing is not running - open the app once"); return }
-        if (act.running || active != null) { sseError(out, "busy: another generation is running"); return }
+        var act = MainActivity.instance
+        if (act == null) {
+            // 系统会回收后台的 Activity（进程和前台服务都还在）——以前这里直接拒绝且不留日志，
+            // 脚本侧表现就是“画完一张就不画了”。hex.40 起：先把 Activity 拉回来再出图
+            // （有悬浮窗权限时后台启动不受 Android 10+ 限制；没权限则明确报错）。
+            Logs.add("api: no UI instance — relaunching the activity (system recycled it)")
+            runCatching { ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
+                .onFailure { Logs.add("api: relaunch failed: ${it.message}") }
+            val t0 = System.currentTimeMillis()
+            while (MainActivity.instance == null && System.currentTimeMillis() - t0 < 6000) Thread.sleep(100)
+            act = MainActivity.instance
+            if (act == null) {
+                Logs.add("api: relaunch did not produce a UI instance in 6 s — refusing")
+                sseError(out, "Metheus-Qing is not running and could not start itself. Open the app once (and allow Display-over-other-apps in its settings).")
+                return
+            }
+            Logs.add("api: UI instance back in ${System.currentTimeMillis() - t0} ms")
+        }
+        if (act.running || active != null) { Logs.add("api: rejected busy (running=${act.running}, api=${active != null})"); sseError(out, "busy: another generation is running"); return }
         val job = try { buildJob(act, JSONObject(String(body, Charsets.UTF_8))) }
-        catch (e: Exception) { sseError(out, "bad request: ${e.message}"); return }
-        if (job.prompt.isBlank()) { sseError(out, "empty prompt"); return }
+        catch (e: Exception) { Logs.add("api: bad request: ${e.message}"); sseError(out, "bad request: ${e.message}"); return }
+        if (job.prompt.isBlank()) { Logs.add("api: rejected empty prompt"); sseError(out, "empty prompt"); return }
 
         active = job; lastFile = null; lastError = null; doneAt = 0; genInfo = null
         latch = CountDownLatch(1)
@@ -159,6 +184,7 @@ object ApiServer {
         sse(out, """{"type":"progress","step":0,"total_steps":${job.steps},"percent":0}""")
         out.flush()
         act.runOnUiThread { act.generate(listOf(job)) }
+        Logs.add("api: job started (model=${job.model}, ${job.w}×${job.h}, ${job.steps} steps)")
 
         val deadline = System.currentTimeMillis() + 30 * 60 * 1000L
         while (System.currentTimeMillis() < deadline) {

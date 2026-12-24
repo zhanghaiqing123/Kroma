@@ -53,6 +53,8 @@ were trained from MOSS-Image SFT (Apache License 2.0, OpenMOSS Team): the frozen
 source of its regression images. The training follows the DMD recipe published by akhaliq in akhaliq/MOSS-Image-SFT-4-steps (Apache
 License 2.0); no weights of that LoRA were used. Training code: tools/moss_dmd_train.py in
 https://github.com/Devildonia/HaDeS-MOSS-Suite (MIT)."
+Character reference (fetched from its makers' repository only when it is first used): SnapRef Moss v4 (0ppxnhximxr/SnapRef-Moss-v4) by
+ArcAnima, Apache License 2.0. The app rewrites the file on the phone into fp16 and the layout its engine reads.
 Text encoder: Qwen3.5-9B by Alibaba Cloud, Apache License 2.0.
 VAE: FLUX.2 autoencoder by Black Forest Labs, Apache License 2.0.
 

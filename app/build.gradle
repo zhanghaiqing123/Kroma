@@ -10,9 +10,9 @@ android {
     defaultConfig {
         applicationId "dev.kroma.open.hex"
         minSdk 31          // Build.SOC_MODEL (chip detection); every supported phone shipped with 13+
-        targetSdk 34
-        versionCode 1340
-        versionName "0.12.0-hex.40"
+        targetSdk 35
+        versionCode 1341
+        versionName "0.13.0-hex.41"
         ndk { abiFilters 'arm64-v8a' }
     }
     // the release key: keystore.properties beside settings.gradle (storeFile, storePassword, keyAlias, keyPassword), never in the

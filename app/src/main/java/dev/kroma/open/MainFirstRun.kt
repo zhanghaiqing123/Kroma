@@ -168,18 +168,24 @@ internal fun MainActivity.setup() {
         for (g in groups) { val n = files.filter { it.group == g.id }.sumOf { it.size }; if (n > 0) addView(line(note(g.name), note(gb(n)))) }
     }
     fun foldable(head: View, size: String, detail: View, extra: View? = null): View {
-        val arrow = note("▾", 16f).apply { setPadding(px(8), px(8), px(4), px(8)) }
-        val top = if (extra == null) line(head, note(size, 14f), arrow) else line(head, note(size, 14f), extra, arrow)
-        val toggle = View.OnClickListener { val open = detail.visibility != View.VISIBLE; detail.visibility = if (open) View.VISIBLE else View.GONE; arrow.text = if (open) "▴" else "▾" }
-        arrow.setOnClickListener(toggle); if (head !is CheckBox) top.setOnClickListener(toggle)
-        return LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(top); addView(detail) }
+        // a button of its own: the letter ▾ it was could hardly be seen, and a finger aimed at it often hit Delete beside it
+        val arrow = android.widget.ImageView(this).apply { setImageResource(R.drawable.ic_fold); imageTintList = android.content.res.ColorStateList.valueOf(INK)
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE; setPadding(px(12), px(9), px(12), px(9)); minimumWidth = px(54); minimumHeight = px(46)
+            background = ripple(round(FIELD, 12), 12); contentDescription = tr(R.string.options) }
+        // the name gets the whole row (the state and size beside it squeezed long names to a letter a line in de/ru), and the
+        // state · size goes under the name
+        val top = if (extra == null) line(head, arrow) else line(head, extra, arrow)
+        val sub = note(size, 13f).apply { setPadding(if (head is CheckBox) px(36) else px(6), 0, 0, px(6)) }
+        val toggle = View.OnClickListener { val open = detail.visibility != View.VISIBLE; detail.visibility = if (open) View.VISIBLE else View.GONE; arrow.rotation = if (open) 180f else 0f }
+        arrow.setOnClickListener(toggle); sub.setOnClickListener(toggle); if (head !is CheckBox) top.setOnClickListener(toggle)
+        return LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(top); addView(sub); addView(detail) }
     }
     fun state(have: Boolean) = if (have) tr(R.string.downloaded) else tr(R.string.not_downloaded)
     fun section(title: String) = note(title, 12f).apply { setPadding(0, px(6), 0, 0) }
     lateinit var relist: () -> Unit
     // "Delete" on a pack that has files on the phone: asks first, keeps whatever another kept pack or the shared set uses
     fun deleteLink(p: Models.Pack) = text(tr(R.string.delete), 13f).apply {
-        setTextColor(ACCENT); setPadding(px(10), px(8), px(2), px(8))
+        setTextColor(ACCENT); gravity = Gravity.CENTER; minHeight = px(46); setPadding(px(12), px(8), px(12), px(8))
         setOnClickListener {
             if (running) return@setOnClickListener
             val keep = models.needed(c, models.chosen - p.id).map { it.path }.toSet()
@@ -210,6 +216,23 @@ internal fun MainActivity.setup() {
                 .setOnCancelListener { b.isChecked = true }.show()
         }
     }
+    /* in a model's breakdown: its optional edit files (Krea 2: the vision tower that reads the reference pictures); leaving them
+       out deletes them from the phone if they are here, after asking */
+    fun editToggle(p: Models.Pack) = check(tr(R.string.include_edit_files, gb(models.editFiles(p.id).sumOf { it.size })), models.editOn(p.id)).apply {
+        setOnCheckedChangeListener { b, on ->
+            if (running) { b.isChecked = !on; return@setOnCheckedChangeListener }
+            if (on) { models.setEdit(p.id, true); relist(); return@setOnCheckedChangeListener }
+            val here = models.editFiles(p.id).filter { File(models.root, it.path).exists() }
+            if (here.isEmpty()) { models.setEdit(p.id, false); relist(); return@setOnCheckedChangeListener }
+            AlertDialog.Builder(this@setup).setTitle(tr(R.string.delete_from_this_phone, p.name))
+                .setMessage(tr(R.string.frees_it_can_be_downloaded, gb(here.sumOf { f -> File(models.root, f.path).length() })))
+                .setPositiveButton(tr(R.string.delete)) { _, _ ->
+                    here.forEach { f -> File(models.root, f.path).delete(); File(models.root, f.path + ".part").delete() }
+                    models.setEdit(p.id, false); Logs.add("edit files removed: ${p.id}"); relist() }
+                .setNegativeButton(tr(R.string.cancel)) { _, _ -> b.isChecked = true }
+                .setOnCancelListener { b.isChecked = true }.show()
+        }
+    }
     /* in a model's breakdown: the weight format of its built-in model (FP16 as made, the default; INT8 / Q4 smaller). Changing it
        downloads the other block files; the old ones go when the download starts (Models.applyFormats) */
     fun fmtName(f: String) = when (f) {
@@ -217,8 +240,8 @@ internal fun MainActivity.setup() {
         "q8" -> tr(R.string.q8_about_half_the_size_close)
         "q4" -> tr(R.string.q4_about_a_quarter_lower_quality)
         else -> tr(R.string.fp16_as_made_default) }
-    fun formatRow(p: Models.Pack): View = text(tr(R.string.weights) + fmtName(models.fmt(p.id)) + "  ▾", 13f).apply {
-        setTextColor(ACCENT); setPadding(px(6), px(8), px(2), px(8))
+    fun formatRow(p: Models.Pack): View = text(tr(R.string.weights) + fmtName(models.fmt(p.id)), 14f).apply {
+        setTextColor(ACCENT); foldArrow(ACCENT); gravity = Gravity.CENTER_VERTICAL; minHeight = px(46); setPadding(px(6), px(8), px(10), px(8))
         setOnClickListener {
             if (running) return@setOnClickListener
             val fs = models.formats(p.id)
@@ -227,8 +250,8 @@ internal fun MainActivity.setup() {
         }
     }
     /* the built-in model's version (Anima Turbo 1.1 as shipped, or 1.0 / 1.2 from the manifest): a LoRA trained on one may suit another */
-    fun versionRow(p: Models.Pack): View = text(tr(R.string.model_version) + models.ver(p.id) + "  ▾", 13f).apply {
-        setTextColor(ACCENT); setPadding(px(6), px(8), px(2), px(8))
+    fun versionRow(p: Models.Pack): View = text(tr(R.string.model_version) + models.ver(p.id), 14f).apply {
+        setTextColor(ACCENT); foldArrow(ACCENT); gravity = Gravity.CENTER_VERTICAL; minHeight = px(46); setPadding(px(6), px(8), px(10), px(8))
         setOnClickListener {
             if (running) return@setOnClickListener
             val vs = models.versions(p.id)
@@ -237,8 +260,8 @@ internal fun MainActivity.setup() {
         }
     }
     /* the text encoder's own format: FP16 as made (the default) or Q8, apart from the image model's (Models.teFmt) */
-    fun teFormatRow(p: Models.Pack): View = text(tr(R.string.encoder) + fmtName(models.teFmt(p.id)) + "  ▾", 13f).apply {
-        setTextColor(ACCENT); setPadding(px(6), px(8), px(2), px(8))
+    fun teFormatRow(p: Models.Pack): View = text(tr(R.string.encoder) + fmtName(models.teFmt(p.id)), 14f).apply {
+        setTextColor(ACCENT); foldArrow(ACCENT); gravity = Gravity.CENTER_VERTICAL; minHeight = px(46); setPadding(px(6), px(8), px(10), px(8))
         setOnClickListener {
             if (running) return@setOnClickListener
             val fs = models.teFormats(p.id)
@@ -268,6 +291,7 @@ internal fun MainActivity.setup() {
                 if (isModel && models.versions(p.id).size > 1) detail.addView(versionRow(p))
                 if (isModel && models.formats(p.id).size > 1) detail.addView(formatRow(p))
                 if (isModel && models.teFormats(p.id).size > 1) detail.addView(teFormatRow(p))
+                if (isModel && models.hasEdit(p.id)) detail.addView(editToggle(p))
                 picks.addView(foldable(cb, state(need == 0L) + gb(files.sumOf { it.size }), detail, if (onPhone) deleteLink(p) else null))
             }
         }
@@ -309,7 +333,7 @@ internal fun MainActivity.setup() {
         }
         pb.visibility = View.VISIBLE
         running = true; stopRequested = false; go.text = tr(R.string.pause); boxes.values.forEach { it.isEnabled = false }
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); GenService.start(this)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); GenService.start(this); offerBatteryFree()
         thread {
             try {
                 runCatching { models.fetchManifest() }       // a newer list if the server has one; the saved one otherwise

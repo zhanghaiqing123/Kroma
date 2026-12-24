@@ -75,8 +75,12 @@ internal fun MainActivity.storageCard(): View {
         list.removeAllViews(); head.text = tr(R.string.searching)
         thread {
             // (section title, rows) gathered off the UI thread: sizing a 23 GB folder walks its files
-            val secs = ArrayList<Pair<String, List<Triple<String, Long, () -> Unit>>>>()
-            val custom = Custom.list(models.root).filter { !it.i8copy || Advanced.on }.map { m ->
+            // each section goes under a group: a model's (its imported models, INT8 copy, LoRAs, prepared copies), then the pictures
+            // and the unfinished files. A group folds with a tap on its title (kept): with many downloads the list had no end
+            class Sec(val group: String, val title: String, val rows: List<Triple<String, Long, () -> Unit>>)
+            val secs = ArrayList<Sec>()
+            val customs = Custom.list(models.root).filter { !it.i8copy || Advanced.on }
+            for (k in ModelKind.entries) { val custom = customs.filter { it.kind == k.id }.map { m ->
                 val b = size(m.dir); val using = Advanced.custom(m.kind) == m.name
                 Triple("${m.name}  ·  ${ModelKind.family(m.kind)}" + if (using) "  ·  " + tr(R.string.in_use_2) else "", b, {
                     AlertDialog.Builder(this).setTitle(m.name).setItems(arrayOf(
@@ -86,9 +90,9 @@ internal fun MainActivity.storageCard(): View {
                         else ask(m.name, b) { if (using) Advanced.setCustom(m.kind, ""); m.dir.deleteRecursively(); Logs.add("model deleted"); fill() }
                     }.show(); Unit })
             }
-            if (custom.isNotEmpty()) secs.add((tr(R.string.imported_models) + (if (!Advanced.on) "  ·  " + tr(R.string.used_in_extended_mode) else "")) to custom)
+            if (custom.isNotEmpty()) secs.add(Sec(k.id, tr(R.string.imported_models) + (if (!Advanced.on) "  ·  " + tr(R.string.used_in_extended_mode) else ""), custom)) }
             // the INT8 copies, a basic feature: their own section in any mode (use, back to the built-in one, delete)
-            val i8 = Custom.list(models.root).filter { it.i8copy }.map { m ->
+            for (k in ModelKind.entries) { val i8 = Custom.list(models.root).filter { it.i8copy && it.kind == k.id }.map { m ->
                 val b = size(m.dir); val using = Advanced.custom(m.kind) == m.name
                 Triple("${ModelKind.family(m.kind)}  ·  INT8" + if (using) "  ·  " + tr(R.string.in_use_2) else "", b, {
                     AlertDialog.Builder(this).setTitle("${ModelKind.family(m.kind)}  ·  INT8").setItems(arrayOf(
@@ -98,33 +102,80 @@ internal fun MainActivity.storageCard(): View {
                         else ask(m.name, b) { if (using) Advanced.setCustom(m.kind, ""); m.dir.deleteRecursively(); Logs.add("model deleted"); fill() }
                     }.show(); Unit })
             }
-            if (!Advanced.on && i8.isNotEmpty()) secs.add("INT8" to i8)
+            if (!Advanced.on && i8.isNotEmpty()) secs.add(Sec(k.id, "INT8", i8)) }
             for (k in ModelKind.entries.filter { it != ModelKind.YUE }) {
                 val kind = k.id
                 val ls = loras(kind).map { d -> val b = size(d)
                     Triple(d.name + if (loraList(kind).any { it.first == d.name }) "  ·  " + tr(R.string.in_use_2) else "", b,
-                        { ask(d.name, b) { setLoraList(kind, loraList(kind).filterNot { it.first == d.name }); d.deleteRecursively(); Logs.add("lora deleted"); fill() } }) }
-                if (ls.isNotEmpty()) secs.add("LoRA · ${k.family}" to ls)
+                        { ask(d.name, b) { setLoraList(kind, loraList(kind).filterNot { it.first == d.name }); dropLoraCopies(kind, d); d.deleteRecursively(); Logs.add("lora deleted"); fill() } }) }
+                if (ls.isNotEmpty()) secs.add(Sec(kind, "LoRA", ls))
             }
             // the LoRA-baked weights: beside the bundle's engine and beside each imported model's
-            val baked = (ModelKind.entries.map { File(models.root, "${it.id}_bundle") } + Custom.list(models.root).map { it.dir })
-                .map { File(it, "engine_lora") }.filter { it.isDirectory }.map { d -> val b = size(d)
+            val bakedAt = ModelKind.entries.map { File(models.root, "${it.id}_bundle") to it.id } + Custom.list(models.root).map { it.dir to it.kind }
+            for (k in ModelKind.entries) { val baked = bakedAt.filter { it.second == k.id }
+                .map { File(it.first, "engine_lora") }.filter { it.isDirectory }.map { d -> val b = size(d)
                     Triple((d.parentFile?.name ?: "") + "  ·  " + tr(R.string.lora_merged_into_the_weights_made), b,
                         { ask(d.parentFile?.name ?: "", b) { d.deleteRecursively(); Logs.add("baked lora deleted"); fill() } }) }
-            if (baked.isNotEmpty()) secs.add(tr(R.string.prepared_copies) to baked)
+            // and the other copies a LoRA set leaves: Krea 2's text and outer parts rewritten with it (krea/*_lora.onnx, the text one
+            // several GB), several LoRAs merged into one folder (lora/<model>/.merged), SDXL's runtime blobs (in the cache). Each is
+            // made again when it is needed
+            fun extra(kind: String): List<Triple<String, Long, () -> Unit>> {
+                val fs = ArrayList<Pair<String, List<File>>>()
+                if (kind == "krea") File(models.root, "krea").listFiles { f -> f.name.contains("_lora.onnx") || f.name.endsWith("_lora.tag") }?.toList()
+                    ?.takeIf { l -> l.any { it.name.contains(".onnx") } }?.let { fs.add("krea  ·  " + tr(R.string.lora_merged_into_the_weights_made) to it) }
+                File(models.root, "lora/$kind/.merged").takeIf { it.isDirectory }?.let { fs.add("LoRA ×N  ·  " + tr(R.string.lora_merged_into_the_weights_made) to listOf(it)) }
+                if (kind == "sdxl") File(cacheDir, "sdxl_lora").takeIf { it.isDirectory }?.let { fs.add("sdxl  ·  " + tr(R.string.lora_merged_into_the_weights_made) to listOf(it)) }
+                // the engine's runtime LoRA blob, the last set only (Klein 9B shares Klein's, so it is listed once)
+                if (kind != "klein9") loraBlobDir(kind).takeIf { it.isDirectory }?.let { fs.add("LoRA blob  ·  " + tr(R.string.lora_merged_into_the_weights_made) to listOf(it)) }
+                return fs.map { (label, l) -> val b = l.sumOf { size(it) }
+                    Triple(label, b, { ask(label, b) { l.forEach { it.deleteRecursively() }; Logs.add("lora copy deleted: $label"); fill() } }) }
+            }
+            val all = baked + extra(k.id)
+            if (all.isNotEmpty()) secs.add(Sec(k.id, tr(R.string.prepared_copies), all)) }
+            // MOSS-Image's character reference: the adapter's files and the picture read last, fetched and made again when needed
+            SnapRef.dir(models.root).takeIf { it.isDirectory && size(it) > 0 }?.let { d -> val b = size(d); val n = tr(R.string.moss_ref_storage)
+                secs.add(Sec("moss", n, listOf(Triple(SnapRef.NAME, b, { ask(n, b) { d.deleteRecursively(); Logs.add("snapref deleted"); fill() } })))) }
+            // the pictures kept in the app: those already in the gallery or a file, and those not saved anywhere yet
+            val done = Pictures.saved(this); val (savedPics, newPics) = Pictures.all(this).partition { it.name in done }
+            val pics = listOf(savedPics to R.string.pictures_saved_elsewhere, newPics to R.string.pictures_not_saved).filter { it.first.isNotEmpty() }.map { (fs, label) ->
+                val b = fs.sumOf { it.length() }
+                Triple(tr(label) + "  ·  " + tr(R.string.d_items).format(fs.size), b, { ask(tr(label), b) {
+                    Pictures.delete(this, fs); val gone = fs.toSet()
+                    synchronized(pending) { pending.removeAll(gone) }; shots.removeAll { it.first in gone }; shotAt = shots.size - 1
+                    if (lastFile in gone) { lastFile = null; lastBitmap = null; lastMeta = null; img.setImageBitmap(null) }
+                    Logs.add("pictures deleted: ${fs.size}"); buttons(); fill() } })
+            }
+            if (pics.isNotEmpty()) secs.add(Sec("pics", tr(R.string.pictures_in_the_app), pics))
             // only what the app itself left: the .part of a file the model list names, its own download folder, conversions it marked
             val parts = models.offered().flatMap { p -> models.filesOf(p.id, chip!!) }.map { File(models.root, it.path + ".part") }.filter { it.isFile }.distinct()
             val left = listOfNotNull(File(Custom.root(models.root), ".download").takeIf { it.isDirectory }) + parts + Custom.unfinished(models.root)
-            val lb = left.sumOf { size(it) }
-            if (lb > 0) secs.add(tr(R.string.unfinished_downloads_and_conversions) to
-                listOf(Triple(tr(R.string.d_items).format(left.size), lb, { ask(tr(R.string.unfinished_files), lb) { left.forEach { it.deleteRecursively() }; Logs.add("unfinished deleted"); fill() } })))
+            val lb = left.sumOf { StreamModel.taken(it) }        // a model converted while it came down leaves a file with holes
+            if (lb > 0) secs.add(Sec("left", tr(R.string.unfinished_downloads_and_conversions),
+                listOf(Triple(tr(R.string.d_items).format(left.size), lb, { ask(tr(R.string.unfinished_files), lb) { left.forEach { it.deleteRecursively() }; Logs.add("unfinished deleted"); fill() } }))))
             val free = android.os.StatFs(models.root.absolutePath).availableBytes
             runOnUiThread {
                 head.text = tr(R.string.free_on_this_phone_s).format(gbs(free)) +
                     if (secs.isEmpty()) "\n" + tr(R.string.nothing_besides_the_model_packs) else ""
-                for ((t, rows) in secs) {
-                    list.addView(note(t, 12f).apply { setPadding(0, px(12), 0, px(2)) })
-                    for ((l, b, tap) in rows) list.addView(row(l, b, tap), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(6) })
+                val folded = prefs.getStringSet("store_folded", null)?.toSet() ?: emptySet()
+                // the groups in the order the sections came (models first), each a title line with its count and size that folds it
+                for (g in secs.map { it.group }.distinct()) {
+                    val gs = secs.filter { it.group == g }
+                    val n = gs.sumOf { it.rows.size }; val gb = gs.sumOf { s -> s.rows.sumOf { it.second } }
+                    val name = ModelKind.of(g)?.family ?: gs.first().title
+                    val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (g in folded) View.GONE else View.VISIBLE }
+                    val title = text("", 14.5f, true).apply { setPadding(px(4), px(14), px(4), px(4))
+                        fun look() { text = (if (body.visibility == View.VISIBLE) "\u25BE  " else "\u25B8  ") + "$name  ·  " + tr(R.string.d_items).format(n) + "  ·  " + gbs(gb) }
+                        look()
+                        setOnClickListener { val open = body.visibility != View.VISIBLE; body.visibility = if (open) View.VISIBLE else View.GONE; look()
+                            val f = prefs.getStringSet("store_folded", null)?.toMutableSet() ?: mutableSetOf(); if (open) f.remove(g) else f.add(g)
+                            prefs.edit().putStringSet("store_folded", f).apply() } }
+                    list.addView(title)
+                    for (s in gs) {
+                        // a model group names each kind of file in it; a group of one kind (pictures, unfinished) needs no second title
+                        if (ModelKind.of(g) != null) body.addView(note(s.title, 12f).apply { setPadding(px(4), px(8), 0, px(2)) })
+                        for ((l, b, tap) in s.rows) body.addView(row(l, b, tap), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(6) })
+                    }
+                    list.addView(body)
                 }
             }
         }
@@ -228,11 +279,8 @@ internal fun MainActivity.settings() {
         if (running || langs[i] == Lang.code) return@chips
         Lang.set(this, langs[i]); Logs.add("language ${langs[i].ifEmpty { "system" }}"); dlg?.dismiss(); route()
     }
-    // dark or light: the platform theme changes with it, so the activity is made again (not while something is running)
-    val light = toggle(tr(R.string.opt_light), Look.light) { want ->
-        if (running) Look.light
-        else { Look.set(this, want); Logs.add("light look $want"); dlg?.dismiss(); recreate(); want }
-    }
+    // the icon, the accent colour and light mode in a window of their own (themeDialog)
+    val themeB = button(tr(R.string.theme)) { if (!running) { dlg?.dismiss(); themeDialog() } }
     // the stack spaces its children itself, so the edition without the setting leaves it out of the list rather than out of the view
     // the advanced mode: switching it rebuilds the main screen, so the badge appears or goes at once
     val adv = toggle(tr(R.string.opt_extended), Advanced.on) { want ->
@@ -339,17 +387,18 @@ internal fun MainActivity.settings() {
         })
     }
     // 引擎保温：闲置时保持非驻留块的页缓存（默认关）
-    val warm = toggle(tr(R.string.warm_title), Advanced.keepWarm) {
-        Advanced.keepWarm = it
-        if (!it) Engine.setWarmTargets(File(""), 0, 0)   // 关：清空目标，线程自己退出
-        it
+    val resRow = column(note(tr(R.string.reserve_title)), resTv, resSb).apply { setPadding(0, px(8), 0, 0) }
+    // 电池白名单：直接拉起系统的“无限制”询问（一些 ROM 连前台服务都杀——8081 出图中断的元凶之一）
+    val batt = toggle(tr(R.string.opt_battery_free), batteryFree()) { want ->
+        if (want) askBatteryFree() else runCatching { startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+        want
     }
-    val resRow = column(note(tr(R.string.reserve_title)), resTv, resSb, warm.view).apply { setPadding(0, px(8), 0, 0) }
     val box = column(*listOfNotNull(note(tr(R.string.language)), langRow, auto.view, pscroll.view, adult.view.takeIf { BuildConfig.ADULT_OPTION }, adv.view,
-        privRow, nsfwRow, clsRow, resRow,
+        privRow, nsfwRow, clsRow, resRow, batt.view,
         button(tr(R.string.models)) { if (!running) { dlg?.dismiss(); setup() } },
         button(tr(R.string.license_and_notices)) { notices() },
         note(tr(R.string.when_something_is_wrong)), diag.view,
+        button(tr(R.string.theme)) { if (!running) { dlg?.dismiss(); themeDialog() } },
         button(tr(R.string.appearance)) { themePicker() },
         button(tr(R.string.dl_source)) { downloadSourceDialog() },
         button(tr(R.string.api_port)) { apiPortDialog() },
@@ -478,7 +527,11 @@ internal fun MainActivity.extendedPanel(rebuild: () -> Unit): LinearLayout {
     val ownLoop = loraModel == "klein" || loraModel == "klein9" || loraModel == "sdxl"
     return column(*listOfNotNull(note(tr(R.string.adv_help)),
         when (loraModel) {
-            "moss" -> note(tr(R.string.these_apply_to_moss_image_turbo))
+            "moss" -> Custom.isFineTune(models.root, "moss").let { ft -> val m = Advanced.custom("moss")
+                if (!ft) note(tr(R.string.these_apply_to_moss_image_turbo))
+                else stack(0, 10, arrayOf(note(tr(R.string.these_apply_to_moss_image_turbo)),
+                    toggle(tr(R.string.accel_merged), Custom.merged(models.root, m)) { want -> if (running) !want else {
+                        Custom.setMerged(models.root, m, want); Logs.add("speed-up merged in: $want"); window.decorView.post { rebuild() }; want } }.view)) }
             "krea" -> note(tr(R.string.these_apply_to_krea_2_the))
             "klein", "klein9", "zimage", "sdxl" -> null          // no per-model line: the Anima wording would be wrong for them
             else -> note(tr(R.string.these_apply_to_anima_a_turbo))
@@ -583,7 +636,7 @@ internal fun MainActivity.applyPictureMeta(text: String) {
     val name = o.optString("model")
     val m = o.optString("model_id").ifEmpty { when {
         name.startsWith("Anima") -> "anima"; name.startsWith("Krea") -> "krea"; name.contains("Klein 9B") -> "klein9"; name.contains("Klein") -> "klein"
-        name.startsWith("SDXL") -> "sdxl"; name.startsWith("MOSS") -> "moss"; else -> "" } }
+        name.startsWith("SDXL") -> "sdxl"; name.startsWith("MOSS") -> "moss"; name.startsWith("Z-Image") -> "zimage"; else -> "" } }
     val e = prefs.edit(); val got = ArrayList<String>()
     if (m.isNotEmpty()) { e.putString("model", m); got.add(m) }
     // the prompt as typed (prompt_raw, with its keywords) comes back: prompt holds the keyword-expanded text that was sent.
@@ -597,7 +650,7 @@ internal fun MainActivity.applyPictureMeta(text: String) {
         ?: o.optString("lora").takeIf { it.isNotEmpty() && m.isNotEmpty() }?.let { setLoraList(m, listOf(it to (o.optDouble("lora_strength", 100.0)).toInt())); got.add("LoRA") }
     // the sampling where the extended settings are on (they are what it is read from there)
     if (Advanced.on && m in setOf("klein", "klein9") && o.optString("finetune").let { f -> f.isNotEmpty() && Custom.list(models.root, m).any { it.name == f } }) Advanced.setCustom(m, o.optString("finetune"))
-    if (Advanced.on && m in setOf("anima", "krea", "moss", "klein", "klein9", "sdxl")) { val was = Advanced.kind; Advanced.kind = m
+    if (Advanced.on && m in setOf("anima", "krea", "moss", "klein", "klein9", "sdxl", "zimage")) { val was = Advanced.kind; Advanced.kind = m
         try { o.optString("sampler").takeIf { it.isNotEmpty() }?.let { Advanced.sampler = it }; o.optString("scheduler").takeIf { it.isNotEmpty() }?.let { Advanced.scheduler = it }
               if (o.has("cfg")) Advanced.cfg = o.optDouble("cfg").toFloat(); if (o.has("shift")) Advanced.shift = o.optDouble("shift").toFloat()
               if (o.has("negative")) Advanced.negative = o.optString("negative") } finally { Advanced.kind = was } }
@@ -692,4 +745,20 @@ fun MainActivity.downloadClipModel() {
         }
         runOnUiThread { Toast.makeText(this, if (ok) tr(R.string.cls_model_ok) else tr(R.string.cls_model_fail), Toast.LENGTH_LONG).show() }
     }
+}
+
+/** the system lets this app run in the background without its battery limit */
+internal fun MainActivity.batteryFree(): Boolean = getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+/** the system's own "allow without battery limit?" question; where a phone has no such screen, the app's settings page */
+internal fun MainActivity.askBatteryFree() {
+    Logs.add("asked for no battery limit")
+    runCatching { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
+        .onFailure { runCatching { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))) } }
+}
+/** before a long job (several pictures, a download): once, when the limit is still on, why it matters and the question */
+internal fun MainActivity.offerBatteryFree() {
+    if (batteryFree() || prefs.getBoolean("battery_offered", false)) return
+    prefs.edit().putBoolean("battery_offered", true).apply()
+    runOnUiThread { AlertDialog.Builder(this).setMessage(tr(R.string.battery_free_ask))
+        .setPositiveButton(android.R.string.ok) { _, _ -> askBatteryFree() }.setNegativeButton(tr(R.string.cancel), null).show() }
 }

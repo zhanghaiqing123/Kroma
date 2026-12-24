@@ -131,9 +131,8 @@ internal fun MainActivity.promptLimitFor(model: String, w: Int, h: Int): Int = w
     "moss", "klein", "klein9", "zimage" -> 500
     "sdxl" -> 300
     else -> {
-        val cfg = runCatching { File(models.bundle, "krea.txt").readText().trim().split(" ").filter { it.isNotEmpty() }.map { it.toInt() } }.getOrNull()
         val suffix = runCatching { org.json.JSONObject(File(models.root, "krea/template.json").readText()).getJSONArray("suffix").length() }.getOrDefault(5)
-        if (cfg == null || cfg.size < 3) 123 else KreaGen.textRows(cfg[2], (cfg[0] / 16) * (cfg[1] / 16), w, h) - suffix
+        KreaGen.textCap(w, h) - suffix
     }
 }
 

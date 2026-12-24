@@ -75,7 +75,7 @@ internal fun MainActivity.exportSong(song: File, create: Boolean) {
         val name = (SongTags.fileName(o?.optString("title").orEmpty()).ifEmpty { song.nameWithoutExtension }) + ".mp3"
         val values = android.content.ContentValues().apply { put(android.provider.MediaStore.Audio.Media.DISPLAY_NAME, name) }
         val uri = old ?: contentResolver.insert(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values.apply {
-            put(android.provider.MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg"); put(android.provider.MediaStore.Audio.Media.RELATIVE_PATH, "Music/Kroma") }) ?: return
+            put(android.provider.MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg"); put(android.provider.MediaStore.Audio.Media.RELATIVE_PATH, Folders.music(this@exportSong)) }) ?: return
         contentResolver.openOutputStream(uri, "wt")?.use { taggedCopy(song, it) }
         if (old != null) runCatching { contentResolver.update(uri, values, null, null) }
         else if (o != null) inputsFile(song).writeText(o.put("music_uri", uri.toString()).toString())

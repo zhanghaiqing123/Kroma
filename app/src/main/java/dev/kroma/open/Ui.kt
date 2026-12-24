@@ -55,27 +55,6 @@ internal fun enabledInk(ink: Int) = ColorStateList(
     arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
     intArrayOf(Color.argb(0x55, Color.red(ink), Color.green(ink), Color.blue(ink)), ink))
 
-/** [s] in a box over the foot of the screen for a few seconds (a tap takes it away); only one at a time. */
-internal fun MainActivity.banner(s: String) {
-    hideBanner()
-    val host = findViewById<ViewGroup>(android.R.id.content) ?: return
-    val box = TextView(this).apply {
-        tag = BANNER; text = s; textSize = 14f; setTextColor(INK); setPadding(px(18), px(14), px(18), px(14)); setLineSpacing(0f, 1.2f)
-        background = ripple(round(CARD, 16).apply { setStroke(px(1), ACCENT) }, 16); elevation = px(10).toFloat()
-        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE; setOnClickListener { hideBanner() }
-    }
-    host.addView(box, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
-        setMargins(px(14), 0, px(14), px(36)) })
-    // longer texts stay longer
-    box.postDelayed({ host.removeView(box) }, (3500L + s.length * 40L).coerceAtMost(9000L))
-}
-
-internal fun MainActivity.hideBanner() {
-    val host = findViewById<ViewGroup>(android.R.id.content) ?: return
-    host.findViewWithTag<View>(BANNER)?.let { host.removeView(it) }
-}
-private const val BANNER = "kroma-banner"
-
 /**
  * An on/off setting as a row: the name on the left, the switch on the right. [onWant] gets what the user asked for and returns
  * what the setting is after it (a setting that asks for a confirmation first returns the old value and calls the returned setter
@@ -98,6 +77,11 @@ internal fun MainActivity.toggle(label: String, on: Boolean, onWant: (Boolean) -
     return Toggle(sw) { set(it) }
 }
 
+/** The fold mark after a text, as large as a finger can see it (the letter ▾ was a few dots wide) */
+internal fun TextView.foldArrow(color: Int, open: Boolean = false, dp: Int = 22) { val d = resources.displayMetrics.density
+    val i = context.getDrawable(if (open) R.drawable.ic_fold_open else R.drawable.ic_fold)!!.mutate().apply { setTint(color); setBounds(0, 0, (dp * d).toInt(), (dp * d).toInt()) }
+    setCompoundDrawables(null, null, i, null); compoundDrawablePadding = (4 * d).toInt() }
+
 /**
  * One choice out of many: a row that shows the chosen one and opens the list under it. [hints] is a second, smaller line for an
  * entry ("" for none). Returns the row and a setter for the shown choice.
@@ -110,7 +94,7 @@ internal fun MainActivity.dropdown(title: String, labels: List<String>, start: I
         background = ripple(round(FIELD, 14)); minimumHeight = px(50); setPadding(px(18), px(6), px(16), px(6)); isClickable = true; isFocusable = true
         addView(TextView(this@dropdown).apply { text = title; textSize = 14f; setTextColor(MUTED) })
         addView(value, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = px(12) })
-        addView(TextView(this@dropdown).apply { text = "  ▾"; textSize = 15f; setTextColor(ACCENT) })
+        addView(TextView(this@dropdown).apply { text = ""; textSize = 15f; foldArrow(ACCENT) })
     }
     fun show(i: Int) { sel = i.coerceIn(0, maxOf(0, labels.size - 1)); value.text = labels.getOrElse(sel) { "" }; head.contentDescription = "$title: ${value.text}" }
     head.setOnClickListener {
@@ -139,4 +123,16 @@ internal fun MainActivity.dropdown(title: String, labels: List<String>, start: I
     }
     show(sel)
     return head to { i: Int -> show(i) }
+}
+
+/** One line always: a label wider than its view (long languages) is drawn smaller, down to 10 sp, instead of wrapping or being cut;
+ *  measured in bold so a chosen look fits too. Kept on later text changes (it measures at each layout). */
+internal fun TextView.fitOneLine(maxSp: Float) {
+    setSingleLine(); textSize = maxSp
+    addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
+        val avail = r - l - paddingLeft - paddingRight; if (avail <= 0) return@addOnLayoutChangeListener
+        val k = resources.displayMetrics.scaledDensity; val pt = android.graphics.Paint(paint).apply { typeface = android.graphics.Typeface.DEFAULT_BOLD }
+        var sp = maxSp; while (sp > 10f && pt.apply { textSize = sp * k }.measureText(text.toString()) > avail) sp -= 0.5f
+        if (kotlin.math.abs(textSize - sp * k) > 0.5f) post { textSize = sp }
+    }
 }

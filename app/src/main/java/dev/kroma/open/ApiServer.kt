@@ -160,7 +160,7 @@ object ApiServer {
             // 脚本侧表现就是“画完一张就不画了”。hex.40 起：先把 Activity 拉回来再出图
             // （有悬浮窗权限时后台启动不受 Android 10+ 限制；没权限则明确报错）。
             Logs.add("api: no UI instance — relaunching the activity (system recycled it)")
-            runCatching { ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
+            runCatching { ctx.startActivity(Intent(ctx, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
                 .onFailure { Logs.add("api: relaunch failed: ${it.message}") }
             val t0 = System.currentTimeMillis()
             while (MainActivity.instance == null && System.currentTimeMillis() - t0 < 6000) Thread.sleep(100)

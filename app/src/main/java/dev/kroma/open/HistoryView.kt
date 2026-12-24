@@ -479,7 +479,7 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
         }
         onChanged()
     }
-    col.addView(bar)
+    col.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(3) })
     col.addView(button(tr(R.string.close)) { dlg.dismiss() }.apply { setTextSize(12f); minHeight = px(46); minimumHeight = px(46) },
         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, px(6), 0, px(10)) })
     val scroll = ScrollView(this).apply { addView(col) }

@@ -123,12 +123,11 @@ open class MainActivity : Activity() {
     internal fun historyTwinOf(shot: File): File? = synchronized(historyShot) { historyShot.entries.firstOrNull { it.value == shot }?.key }
     /** 历史里删了这张：主页会话列表同步移除；它若正显示在主页，就换成剩下的最后一张或清空 */
     internal fun removeShotForHistory(historyFile: File) {
-        val cache = synchronized(historyShot) { historyShot.remove(historyFile) } ?: return
-        synchronized(pending) { pending.remove(cache) }
-        runCatching { cache.delete() }   // 主页那份缓存文件也删掉
-        val i = shots.indexOfFirst { it.first == cache }
-        if (i < 0) return
-        shots.removeAt(i)
+        val cache = synchronized(historyShot) { historyShot.remove(historyFile) }
+        if (cache != null) { synchronized(pending) { pending.remove(cache) }; runCatching { cache.delete() } }   // 主页那份缓存文件也删掉
+        // shots 里既可能是缓存副本，也可能直接是历史文件（重启后恢复的会话没有映射）——两种都对上，缺一个就不同步
+        val i = shots.indexOfFirst { it.first.path == historyFile.path || (cache != null && it.first.path == cache.path) }
+        if (i < 0) { buttons(); return }
         if (shots.isEmpty()) {
             shotAt = -1; img.setImageBitmap(null); lastBitmap = null; lastFile = null; lastMeta = null
         } else {

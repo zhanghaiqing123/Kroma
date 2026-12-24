@@ -972,6 +972,7 @@ internal fun MainActivity.favToggle() {
     val t = historyTwinOf(f) ?: f
     val v = !History.fav(t)
     History.setFav(t, v); History.invalidate()
+    favSeg?.text = if (v) "已收藏" else tr(R.string.history_fav)
     status(if (v) "已收藏" else "已取消收藏")
 }
 

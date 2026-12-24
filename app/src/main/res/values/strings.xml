@@ -504,7 +504,7 @@
     <string name="album_to_gallery">"Save to gallery"</string>
     <string name="album_to_gallery_n">"Save %d to gallery"</string>
     <string name="ext_for_model">"%s is ready. Fine-tuned models are picked in extended mode, which is off. Turn it on?"</string>
-    <string name="accel_merged">"Speed-up already merged in"</string>
+    <string name="accel_merged">"Built-in speed-up (turbo LoRA already merged)"</string>
     <string name="accel_merged_ask">"Does %s already have a speed-up LoRA (turbo, 4 or 8 steps) merged in? Its page usually says so. If yes, the app leaves its own turbo LoRA off; two at once spoil the colors. You can change this in the extended settings."</string>
     <string name="accel_merged_name">"The file name suggests it does."</string>
     <string name="accel_yes">"Yes"</string>

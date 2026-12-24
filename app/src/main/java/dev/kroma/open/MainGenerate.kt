@@ -158,7 +158,7 @@ internal fun MainActivity.generate(jobs: List<Job>) {
     val count = jobs.size
     running = true; stopRequested = false; graphView?.locked = true; Engine.abort(false)
     songs.pause(); runFiles.clear()
-    goBtn.text = tr(R.string.stop); extraBtns.forEach { it.isEnabled = false }; trashBtn?.isEnabled = false; buttons()
+    goBtn.text = tr(R.string.stop); extraBtns.forEach { it.isEnabled = false }; buttons()
     Logs.run("generate ${jobs.size} picture(s)"); Logs.add("memory ${availMb()}MB available")
     // which build made it and on what: a report then says by itself which app and engine libraries ran
     Logs.add("app ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) ${BuildConfig.BUILD_TYPE} · installed " +
@@ -834,7 +834,7 @@ internal fun MainActivity.buttons() {
     if (!saveBtnReady) return
     val n = synchronized(pending) { pending.size }
     extraBtns.forEach { it.isEnabled = lastFile != null && !running }
-    trashBtn?.let { it.isEnabled = lastFile != null && !running; it.alpha = if (it.isEnabled) 1f else 0.4f }
+    favSeg?.text = if (lastFile?.let { f -> History.fav(historyTwinOf(f) ?: f) } == true) "已收藏" else tr(R.string.history_fav)
     reportTv?.visibility = if (lastFile != null && BuildConfig.REPORT_LINK) View.VISIBLE else View.GONE   // the store edition only
     val shownWaits = lastFile?.let { f -> synchronized(pending) { f in pending } } == true
     saveBtn.isEnabled = shownWaits && !running
@@ -966,12 +966,50 @@ internal fun MainActivity.exportGallery(f: File, taken: Long = 0, follow: Boolea
 }.onFailure { Logs.add("save to the gallery failed: ${it.message}") }.getOrNull()
 
 /** the picture on screen x2, or each of [files] (a run's pictures, each keeping its own settings text) */
+/** 收藏/取消收藏当前图：以历史孪生文件为准（与历史相册、单张预览同一份状态） */
+internal fun MainActivity.favToggle() {
+    val f = lastFile ?: return
+    val t = historyTwinOf(f) ?: f
+    val v = !History.fav(t)
+    History.setFav(t, v); History.invalidate()
+    status(if (v) "已收藏" else "已取消收藏")
+}
+
+/** 删除当前图：删历史那份（主页会话缓存由 onDelete 钩子同步移除并自动跳相邻一张） */
+internal fun MainActivity.delShown() {
+    val f = lastFile ?: return
+    History.delete(historyTwinOf(f) ?: f)
+    History.invalidate()
+}
+
+/** 生成按钮行：提示词/图片跳转（把点到的那一行带进视野） */
+internal fun MainActivity.jumpTo(v: View) {
+    val sv = rootScroll ?: return
+    sv.post { val a = IntArray(2); v.getLocationInWindow(a); val b = IntArray(2); sv.getLocationInWindow(b)
+        sv.smoothScrollTo(0, (a[1] - b[1] + sv.scrollY - px(24)).coerceAtLeast(0)) }
+}
+
+/** NPU 频率（cdsp devfreq 实时档）与整机功耗（电池电流×电压）的监控行文本 */
+internal fun MainActivity.npuMonitor(): String {
+    val f = runCatching {
+        java.io.File("/sys/class/devfreq").listFiles()?.firstOrNull { it.name.contains("cdsp") }
+            ?.let { d -> java.io.File(d, "cur_freq").readText().trim().toLongOrNull() }
+    }.getOrNull()
+    val bm = getSystemService(android.os.BatteryManager::class.java)
+    val ua = runCatching { bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) }.getOrDefault(0)
+    val mv = runCatching { registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+        ?.getIntExtra("voltage", 0) }.getOrNull() ?: 0
+    val freq = f?.let { if (it >= 1_000_000) "${it / 1_000_000}MHz" else "${it / 1000}MHz" }
+    val w = if (ua != 0 && mv != 0) "%.1fW".format(Math.abs(ua.toLong()) * mv / 1_000_000_000.0) else null
+    return listOfNotNull(freq, w).joinToString(" · ").ifEmpty { "—" }
+}
+
 internal fun MainActivity.upscale(files: List<File>? = null) {
     val shown = lastBitmap; val shownMeta = lastMeta
     if (files == null && shown == null) return
     if (running) return
     chip?.let { c -> if (models.missing(models.filesOf("upscale", c)).isNotEmpty() && offerPack("upscale") { upscale(files) }) return }
-    running = true; graphView?.locked = true; stopRequested = false; Engine.abort(false); goBtn.text = tr(R.string.stop); extraBtns.forEach { it.isEnabled = false }; trashBtn?.isEnabled = false; bar.visibility = View.VISIBLE
+    running = true; graphView?.locked = true; stopRequested = false; Engine.abort(false); goBtn.text = tr(R.string.stop); extraBtns.forEach { it.isEnabled = false }; bar.visibility = View.VISIBLE
     GenService.start(this)   // with the screen off the system would freeze the app's process
     thread {
         try {

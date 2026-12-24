@@ -48,7 +48,7 @@ internal fun MainActivity.chatSmallBtn(label: String, on: () -> Unit): TextView 
 }
 
 /** 对话页里的一段式按钮组：同一圆角底、中间细分隔线、无额外间距（和主页提示词模板那一行同款） */
-private fun MainActivity.chatSeg(labels: List<String>, weights: List<Float>, h: Int): Pair<LinearLayout, List<TextView>> {
+internal fun MainActivity.chatSeg(labels: List<String>, weights: List<Float>, h: Int): Pair<LinearLayout, List<TextView>> {
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; background = round(FIELD, 12)
     }

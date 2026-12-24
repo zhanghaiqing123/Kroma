@@ -500,7 +500,7 @@
     <string name="album_to_gallery">"保存到相册"</string>
     <string name="album_to_gallery_n">"%d 张保存到相册"</string>
     <string name="ext_for_model">"%s 已就绪。微调模型需要在扩展模式中选择，目前扩展模式已关闭。要打开吗？"</string>
-    <string name="accel_merged">"已内置加速"</string>
+    <string name="accel_merged">"自带提速（已合并加速 LoRA）"</string>
     <string name="accel_merged_ask">"%s 是否已合并加速 LoRA（Turbo、4 步或 8 步）？模型页面通常会注明。如果已合并，应用不会再叠加自带的 Turbo LoRA，重复叠加会使颜色失真。之后可在扩展设置中更改。"</string>
     <string name="accel_merged_name">"从文件名看，应该已合并。"</string>
     <string name="accel_yes">"是"</string>

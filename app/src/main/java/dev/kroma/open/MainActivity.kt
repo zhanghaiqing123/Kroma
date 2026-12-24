@@ -138,7 +138,10 @@ open class MainActivity : Activity() {
         }
     }
     internal lateinit var pager: LinearLayout; internal lateinit var pagerTv: TextView
-    internal lateinit var saveBtn: Button
+    internal lateinit var saveBtn: TextView
+    internal var favSeg: TextView? = null           // 图片操作组：收藏（随历史相册状态换字）
+    internal var upAlwaysSeg: TextView? = null      // 图片操作组：常驻放大（开关态换字）
+    internal var npuTv: TextView? = null            // NPU 频率 · 功耗监控（生成按钮行）
     internal lateinit var tempTv: TextView
     internal var graph: Graph.G? = null                 // the node graph on screen (extended mode), null on the plain screen
     internal var graphView: GraphView? = null           // its view: which node is at work, and the last picture in the Image node
@@ -440,8 +443,7 @@ open class MainActivity : Activity() {
     internal lateinit var askTv: TextView       // after the first couple of pictures on a trial chip: offers to send the log
     internal lateinit var img: ImageView
     internal lateinit var goBtn: Button
-    internal var extraBtns = listOf<Button>()
-    internal var trashBtn: View? = null                 // the foot bar's delete: the picture on screen
+    internal var extraBtns = listOf<TextView>()
     /** What the system back gesture does on the current screen (null = leave the app). */
     internal var onBack: (() -> Unit)? = null
     @Deprecated("the simple back hook is enough for one activity") override fun onBackPressed() { onBack?.invoke() ?: super.onBackPressed() }
@@ -1260,20 +1262,48 @@ open class MainActivity : Activity() {
                                 else tr(R.string.this_picture_is_the_start_image)) }
         }
         extraBtns = listOf(saveBtn, share, up, reuse); extraBtns.forEach { it.isEnabled = false }
-        trashBtn = android.widget.ImageButton(this).apply { setImageDrawable(TrashIcon(INK, px(2).toFloat())); background = ripple(round(FIELD)); stateListAnimator = null
-            contentDescription = tr(R.string.trash_desc); isEnabled = false; setOnClickListener { trashShown() } }
-        val saveRow = row(saveBtn, share, trashBtn!!); val upRow = row(up, upAlways, reuse)
-        // the picture's category for the album (none until one is picked), and the album itself
-        AlbumIndex.load(this)
-        val cs = cats()
-        val (catDd, catSet) = dropdown(tr(R.string.album_category), cs.map { catLabel(it) }, 0) { i -> lastFile?.let { AlbumIndex.setCat(it.name, cs[i]) } }
-        catPick = { val c = lastFile?.let { AlbumIndex.cat(it.name) } ?: "none"; catSet(cs.indexOf(c).coerceAtLeast(0)); catDd.isEnabled = lastFile != null && !running; catDd.alpha = if (catDd.isEnabled) 1f else 0.5f }
+        // 图片操作：两组分段按钮（与对话页顶部同款）。收藏/删除直接走历史相册（historyTwin 为准，自动双向同步）
+        val (saveSeg, saveBtns) = chatSeg(listOf(tr(R.string.save), tr(R.string.history_fav), tr(R.string.share), tr(R.string.tr_delete_ok)),
+            listOf(1f, 1f, 1f, 1f), 40)
+        saveBtn = saveBtns[0]
+        favSeg = saveBtns[1]
+        saveBtns[0].setOnClickListener { saveShown() }
+        saveBtns[1].setOnClickListener { favToggle() }
+        saveBtns[2].setOnClickListener { shareLast() }
+        saveBtns[3].setOnClickListener { delShown() }
+        val (upSeg, upBtns) = chatSeg(listOf(tr(R.string.upscale_2), tr(R.string.upscale_always), tr(R.string.use_as_start)),
+            listOf(1f, 1.15f, 1.15f), 40)
+        upAlwaysSeg = upBtns[1]
+        upBtns[0].setOnClickListener { upscale() }
+        upBtns[1].setOnClickListener {
+            val v = !prefs.getBoolean("upscale_always", false)
+            prefs.edit().putBoolean("upscale_always", v).apply()
+            upAlwaysSeg?.text = if (v) tr(R.string.upscale_always_on) else tr(R.string.upscale_always)
+        }
+        upAlwaysSeg?.text = if (prefs.getBoolean("upscale_always", false)) tr(R.string.upscale_always_on) else tr(R.string.upscale_always)
+        upBtns[2].setOnClickListener {
+            val f = lastFile ?: return@setOnClickListener
+            if (runCatching { f.copyTo(imgStart(), overwrite = true); File(cacheDir, "img_ref2.img").delete(); File(cacheDir, "img_ref3.img").delete(); imgMask().delete() }.isSuccess) {
+                loraLabel(); status(if (editMode()) tr(R.string.this_picture_is_the_reference_now)
+                                else tr(R.string.this_picture_is_the_start_image)) }
+        }
+        val saveRow = saveSeg; val upRow = upSeg
+        // 快捷分类：与历史相册同一套（AlbumClassify 写进历史文件的 meta，相册页直接可见）
+        val catNames = listOf("未分类", "写实", "动漫", "3D", "NSFW")
+        val catVals = listOf(AlbumClassify.NONE, AlbumClassify.PHOTO, AlbumClassify.ANIME, AlbumClassify.THREE_D, AlbumClassify.NSFW)
+        val (catDd, catSet) = dropdown(tr(R.string.album_category), catNames, 0) { i ->
+            lastFile?.let { f -> val t = historyTwinOf(f) ?: f
+                AlbumClassify.setCategory(t, catVals[i]); History.invalidate()
+                status(if (catVals[i].isEmpty()) "已移至未分类" else "已归入「${AlbumClassify.label(catVals[i])}」") } }
+        catPick = { val t = lastFile?.let { historyTwinOf(it) ?: it }
+            val c = t?.let { AlbumClassify.category(it) } ?: ""
+            catSet(catVals.indexOf(c).coerceAtLeast(0)); catDd.isEnabled = lastFile != null && !running; catDd.alpha = if (catDd.isEnabled) 1f else 0.5f }
         val albumRow = catDd
         // with no picture on screen (none made yet, or the last one deleted) these are hidden: an empty picture and greyed rows were left
         resultRows = listOf(albumRow, saveRow, upRow)
         // deletes the picture on screen (asked first, unless "don't ask again" was ticked); it sits beside Generate in the foot bar
         audioMode = { on -> val v = if (on) View.GONE else View.VISIBLE
-            trashBtn?.visibility = v
+            saveSeg.visibility = v; upSeg.visibility = v
             stepsTv.visibility = v; stepsSb.visibility = v; ratioLine.visibility = v; ratioRow.visibility = v; lockSw.visibility = v
             sizeSb.visibility = if (on || !sizeScalable(modelId)) View.GONE else View.VISIBLE
             sizeSbH.visibility = if (locked) View.GONE else sizeSb.visibility
@@ -1281,7 +1311,7 @@ open class MainActivity : Activity() {
             ratioSw.visibility = v
             ratioSumVisible(if (on) false else promptRatioOn())
             // a song has no picture to save, share, enlarge or start from, nor settings to read from one
-            img.visibility = v; saveRow.visibility = v; upRow.visibility = v; albumRow.visibility = v; fromPicture.visibility = v
+            img.visibility = v; albumRow.visibility = v; fromPicture.visibility = v
             scoutBtn.visibility = if (on || modelId == "sdxl" || modelId == "mage" || !Advanced.on) View.GONE else View.VISIBLE
             if (modelId == "mage") { stepsTv.visibility = View.GONE; stepsSb.visibility = View.GONE }      // made for its 4 steps
             reuse.visibility = if (modelId == "sdxl") View.GONE else View.VISIBLE      // it has no start picture yet
@@ -1320,10 +1350,14 @@ open class MainActivity : Activity() {
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = px(18); rightMargin = px(18); bottomMargin = px(2) })
             addView(LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 addView(statusTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView((npuTv ?: note("", 11f).also { npuTv = it; it.gravity = Gravity.END }).apply { text = npuMonitor() },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = px(8); marginEnd = px(6) })
                 addView(downloadRow(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = px(8) }) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = px(18); rightMargin = px(18) })
             addView(LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(18), px(6), px(18), px(10)); goRow = this
-                addView(goBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }) }
+                addView(chatSmallBtn("提示词") { promptEtRef?.let { jumpTo(it) } }, LinearLayout.LayoutParams(0, px(40), 1.1f).apply { marginEnd = px(6) })
+                addView(chatSmallBtn("图片") { if (this@MainActivity::img.isInitialized) jumpTo(img) }, LinearLayout.LayoutParams(0, px(40), 1.1f).apply { marginEnd = px(6) })
+                addView(goBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2.8f)) }) }
         if (nodeScreen) goRow = null; showDownloadRow()      // the new foot bar's rows as the download stands
         nextKind = "main"; show(column(*listOfNotNull(
             line(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -1358,7 +1392,7 @@ open class MainActivity : Activity() {
                 addView(field(promptEt).apply { setPadding(paddingLeft, paddingTop, paddingRight, px(34)) })
                 addView(lenTv, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.BOTTOM).apply { leftMargin = px(14); bottomMargin = px(10) })
             }, lyricsBox, translationCard(), negBox).toTypedArray()),
-            card(*listOfNotNull(stepsTv, stepsSb, line(field(seedEt), seedBtn), countRow, scoutBtn, fromPicture, ratioLine, ratioRow, lockSw, sumRow, sumSb, ratioSw, sizeSb, sizeSbH, loraBtn!!, refBoxV!!, startModeRow!!, imgStartBtn.takeIf { modelId != "mage" }, startThumbs.takeIf { modelId != "mage" }, keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!, yueLenBtn!!).toTypedArray()))),
+            card(*listOfNotNull(stepsTv, stepsSb, line(field(seedEt), seedBtn), countRow, scoutBtn, fromPicture, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, sumRow, sumSb, ratioSw, loraBtn!!, refBoxV!!, startModeRow!!, imgStartBtn.takeIf { modelId != "mage" }, startThumbs.takeIf { modelId != "mage" }, keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!, yueLenBtn!!).toTypedArray()))),
             *(if (nodeScreen) listOfNotNull(extendedDrawer()) else listOfNotNull(memTv, songBox, grid, albumRow, img, lockTv, askTv, reportTv!!, pager, saveRow, upRow, extendedDrawer().takeIf { Advanced.on && modelId != "mage" })).toTypedArray()).toTypedArray()))
         if (!prefs.contains("auto_save")) askSaveMode()
     }
@@ -1429,6 +1463,7 @@ open class MainActivity : Activity() {
         override fun run() {
             val heatOn = Advanced.on && Advanced.showHeat && this@MainActivity::tempTv.isInitialized
             if (heatOn) heatLine(running)
+            npuTv?.let { it.text = npuMonitor() }
             if (running && this@MainActivity::bar.isInitialized) {
                 if (heatOn) tempTv.text = heat()
                 if (this@MainActivity::goBtn.isInitialized && !nodeScreen) {

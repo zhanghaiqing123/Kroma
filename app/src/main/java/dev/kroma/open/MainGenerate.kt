@@ -989,18 +989,30 @@ internal fun MainActivity.jumpTo(v: View) {
         sv.smoothScrollTo(0, (a[1] - b[1] + sv.scrollY - px(24)).coerceAtLeast(0)) }
 }
 
-/** NPU 频率（cdsp devfreq 实时档）与整机功耗（电池电流×电压）的监控行文本 */
+/** SoC 监控：大核实时频率（直接看降频）+ 整机功耗（电池电流×电压，多源兜底，拿不到不显示假数据）。 */
+private var socCpus: List<java.io.File>? = null
 internal fun MainActivity.npuMonitor(): String {
-    val f = runCatching {
-        java.io.File("/sys/class/devfreq").listFiles()?.firstOrNull { it.name.contains("cdsp") }
-            ?.let { d -> java.io.File(d, "cur_freq").readText().trim().toLongOrNull() }
-    }.getOrNull()
-    val bm = getSystemService(android.os.BatteryManager::class.java)
-    val ua = runCatching { bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) }.getOrDefault(0)
-    val mv = runCatching { registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
-        ?.getIntExtra("voltage", 0) }.getOrNull() ?: 0
-    val freq = f?.let { if (it >= 1_000_000) "${it / 1_000_000}MHz" else "${it / 1000}MHz" }
-    val w = if (ua != 0 && mv != 0) "%.1fW".format(Math.abs(ua.toLong()) * mv / 1_000_000_000.0) else null
+    if (socCpus == null) socCpus = runCatching {
+        java.io.File("/sys/devices/system/cpu").listFiles { d -> d.name.matches(Regex("cpu[0-9]+")) }
+            ?.mapNotNull { c -> java.io.File(c, "cpufreq/scaling_cur_freq").takeIf { it.canRead() } }
+            ?.sortedByDescending { it.parentFile?.name?.drop(3)?.toIntOrNull() ?: 0 }
+    }.getOrNull() ?: emptyList()
+    val freq = socCpus.orEmpty().asSequence().mapNotNull { c ->
+        runCatching { c.readText().trim().toLongOrNull() }.getOrNull()
+    }.maxOrNull()?.let { k -> if (k >= 1_000_000) "%.2fGHz".format(k / 1_000_000.0) else "${k / 1000}MHz" }
+    var w: String? = null
+    runCatching {
+        val ua = java.io.File("/sys/class/power_supply/battery/current_now").readText().trim().toLongOrNull()
+        val uv = java.io.File("/sys/class/power_supply/battery/voltage_now").readText().trim().toLongOrNull()
+        if (ua != null && uv != null && ua != 0L) w = "%.1fW".format(Math.abs(ua) * uv / 1_000_000_000_000.0)
+    }
+    if (w == null) runCatching {
+        val ua = getSystemService(android.os.BatteryManager::class.java)
+            .getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW).toLong()
+        val mv = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+            ?.getIntExtra("voltage", 0) ?: 0
+        if (ua != 0L && mv != 0) w = "%.1fW".format(Math.abs(ua) * mv / 1_000_000_000.0)
+    }
     return listOfNotNull(freq, w).joinToString(" · ").ifEmpty { "—" }
 }
 

@@ -399,7 +399,6 @@ internal fun MainActivity.settings() {
         button(tr(R.string.license_and_notices)) { notices() },
         note(tr(R.string.when_something_is_wrong)), diag.view,
         button(tr(R.string.theme)) { if (!running) { dlg?.dismiss(); themeDialog() } },
-        button(tr(R.string.appearance)) { themePicker() },
         button(tr(R.string.dl_source)) { downloadSourceDialog() },
         button(tr(R.string.api_port)) { apiPortDialog() },
         note(tr(R.string.api_port_hint)),

@@ -728,17 +728,7 @@ open class MainActivity : Activity() {
                 override fun afterTextChanged(e: android.text.Editable?) { prefs.edit().putString("song_title", e.toString()).apply() }
             }) }).apply { visibility = View.GONE }
         // the negative prompt (extended mode): the image models' CFG; YuE2 has none, so it is hidden there. Folds under its title
-        val negBox = negativeBox().takeIf { Advanced.on }?.let { b -> foldBox("neg", tr(R.string.negative_prompt), undoRow(negEt!!, b)) { Advanced.negative } }
-        // the fixed prompt: each model's own text, always put before the prompt (withFixed), for what a
-        // model needs every time (its quality words, its faults to steer away from). Over the prompt, the order it is joined in, folded under its title
-        var fixedFor = ""            // the model whose fixed prompt the box holds
-        val fixedEt = EditText(this).apply { hint = tr(R.string.fixed_prompt_hint); minLines = 2; gravity = Gravity.TOP
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(e: android.text.Editable?) { if (fixedFor.isNotEmpty()) prefs.edit().putString("fixed_prompt_$fixedFor", e.toString()).apply() } }) }
-        val fixedBox = foldBox("fixed", tr(R.string.fixed_prompt), undoRow(fixedEt, field(fixedEt))) { fixedEt.text.toString() }
+        val negBox = negativeBox().takeIf { Advanced.on }
         // How long the prompt is, counted with the model's own tokenizer as it is typed. The limit is the text rows
         // of the chosen shape (the image rows a shape leaves unused carry text too, so it differs by ratio) less
         // the chat template's closing tokens: what is over it never reaches the picture.
@@ -747,12 +737,9 @@ open class MainActivity : Activity() {
         var limit = 123
         val counter = java.util.concurrent.Executors.newSingleThreadExecutor()
         var tok: QwenTok? = null
-        // what goes to the model: the fixed prompt (when the model is a picture model) and the typed text together, as withFixed joins them
-        fun sent(): String { val f = if (loraModel == "yue") "" else fixedEt.text.toString().trim(); val t = promptEt.text.toString()
-            return when { f.isEmpty() -> t; t.trim().isEmpty() -> f; else -> "$f, $t" } }
         fun count() {
             val raw = promptEt.text.toString()                 // 输入框原文（用来判断统计结果是否已过期）
-            val text = withFixed(loraModel, expandPromptFor(loraModel, raw))   // 关键词展开 + 固定提示词后的最终文本：统计它
+            val text = expandPromptFor(loraModel, raw)        // 关键词展开后的最终文本：统计它的长度
             counter.execute {
                 val t = tok ?: runCatching { QwenTok(File(models.root, "tok")) }.getOrNull()?.also { tok = it } ?: return@execute
                 val n = t.encode(text).size
@@ -778,16 +765,6 @@ open class MainActivity : Activity() {
         promptRecount = { count() }
         count()
 
-        // the fixed prompt counts too (typed in, or another model's put in its box)
-        fixedEt.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(e: android.text.Editable?) { count() }
-            override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
-            override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {} })
-        // the fixed prompt counts too (typed in, or another model's put in its box)
-        fixedEt.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(e: android.text.Editable?) { count() }
-            override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
-            override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {} })
         count()
         // 4..16; SDXL 4..30 (its base model is not a turbo model and wants about 25); advanced mode 4..50 (a fine-tune that is
         // not a turbo model wants about 30). The slider's max is set again as the model changes
@@ -953,8 +930,6 @@ open class MainActivity : Activity() {
             lyricsBox.visibility = if (modelId == "yue") View.VISIBLE else View.GONE
             songTitleBox.visibility = lyricsBox.visibility
             negBox?.visibility = if (modelId == "yue" || modelId == "mage") View.GONE else View.VISIBLE
-            fixedBox.visibility = negBox?.visibility ?: (if (modelId == "yue" || modelId == "mage") View.GONE else View.VISIBLE)
-            if (fixedFor != modelId) { fixedFor = ""; fixedEt.setText(prefs.getString("fixed_prompt_$modelId", "")); fixedFor = modelId; foldRefresh["fixed"]?.invoke() }
             promptEt.hint = if (modelId == "yue") tr(R.string.style_tags_e_g_pop_female)
                 else tr(if (modelId == "mage") R.string.tool_what_edit else R.string.describe_the_picture_in_english)
             // the free memory (and the battery's temperature) for every model now: it says why a run may be slow, and that the app watches it
@@ -1144,7 +1119,7 @@ open class MainActivity : Activity() {
             // No lyrics: a song with no words, given as a section holding a comma (what people typed to get one; it runs, and makeSong
             // caps such a song at 2 minutes since the model rarely ends it)
             val prompt = if (mageEdits(model.id) && imgRefs().isNotEmpty()) style       // an instruction: the model's fixed prompt is not part of it
-                         else if (model.id != "yue") withFixed(model.id, style)
+                         else if (model.id != "yue") style
                          else if (style.isEmpty() && lyrics.isEmpty()) "" else style + "\n" + (if (lyrics.isEmpty()) "[Verse]\n," else if (lyrics.startsWith("[")) lyrics else "[Verse]\n$lyrics")
             if (prompt.isEmpty()) { status(if (model.id == "yue") tr(R.string.write_the_style_or_the_lyrics) else tr(R.string.write_a_prompt_first)); return@primary }
             Safety.refuse(prompt, modelId, showsAdult())?.let { Logs.add("prompt refused by the filter (adult on)"); status(it); return@primary }
@@ -1178,7 +1153,7 @@ open class MainActivity : Activity() {
             val model = installed[modelAt().coerceIn(0, installed.size - 1)]
             if (model.id !in setOf("krea", "anima", "moss", "klein", "klein9", "zimage", "sdxl") || !draws(model))
                 return@go "the model on Metheus's screen (${model.name}) does not draw pictures: choose a picture model there"
-            val apiPrompt = withFixed(model.id, r.prompt)
+            val apiPrompt = r.prompt
             Safety.refuse(apiPrompt, model.id)?.let { Logs.add("API prompt refused by the filter"); return@go it }
             val (w, h) = when {
                 r.w <= 0 || r.h <= 0 -> curSize(model.id, ratioAt())
@@ -1285,7 +1260,9 @@ open class MainActivity : Activity() {
                                 else tr(R.string.this_picture_is_the_start_image)) }
         }
         extraBtns = listOf(saveBtn, share, up, reuse); extraBtns.forEach { it.isEnabled = false }
-        val saveRow = row(saveBtn, share); val upRow = row(up, upAlways, reuse)
+        trashBtn = android.widget.ImageButton(this).apply { setImageDrawable(TrashIcon(INK, px(2).toFloat())); background = ripple(round(FIELD)); stateListAnimator = null
+            contentDescription = tr(R.string.trash_desc); isEnabled = false; setOnClickListener { trashShown() } }
+        val saveRow = row(saveBtn, share, trashBtn!!); val upRow = row(up, upAlways, reuse)
         // the picture's category for the album (none until one is picked), and the album itself
         AlbumIndex.load(this)
         val cs = cats()
@@ -1295,8 +1272,6 @@ open class MainActivity : Activity() {
         // with no picture on screen (none made yet, or the last one deleted) these are hidden: an empty picture and greyed rows were left
         resultRows = listOf(albumRow, saveRow, upRow)
         // deletes the picture on screen (asked first, unless "don't ask again" was ticked); it sits beside Generate in the foot bar
-        trashBtn = android.widget.ImageButton(this).apply { setImageDrawable(TrashIcon(INK, px(2).toFloat())); background = ripple(round(FIELD)); stateListAnimator = null
-            contentDescription = tr(R.string.trash_desc); isEnabled = false; setOnClickListener { trashShown() } }
         audioMode = { on -> val v = if (on) View.GONE else View.VISIBLE
             trashBtn?.visibility = v
             stepsTv.visibility = v; stepsSb.visibility = v; ratioLine.visibility = v; ratioRow.visibility = v; lockSw.visibility = v
@@ -1348,8 +1323,7 @@ open class MainActivity : Activity() {
                 addView(downloadRow(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = px(8) }) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = px(18); rightMargin = px(18) })
             addView(LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(18), px(6), px(18), px(10)); goRow = this
-                addView(trashBtn, LinearLayout.LayoutParams(px(58), px(50)))
-                addView(goBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = px(10) }) }) }
+                addView(goBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }) }
         if (nodeScreen) goRow = null; showDownloadRow()      // the new foot bar's rows as the download stands
         nextKind = "main"; show(column(*listOfNotNull(
             line(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -1380,11 +1354,11 @@ open class MainActivity : Activity() {
             noModelPanel,
             // the prompt box with its length counter in the bottom-left corner
             *(if (nodeScreen) arrayOf(graphCard(installed.first { it.id == modelId }.id, promptEt.text.toString()), slimGo()) else arrayOf(
-            card(*listOfNotNull(modelRow, imgStartBtn.takeIf { modelId == "mage" }, startThumbs.takeIf { modelId == "mage" }, songTitleBox, fixedBox, promptTplRow(promptEt), undoRow(promptEt, android.widget.FrameLayout(this).apply {
+            card(*listOfNotNull(modelRow, imgStartBtn.takeIf { modelId == "mage" }, startThumbs.takeIf { modelId == "mage" }, songTitleBox, promptTplRow(promptEt), android.widget.FrameLayout(this).apply {
                 addView(field(promptEt).apply { setPadding(paddingLeft, paddingTop, paddingRight, px(34)) })
                 addView(lenTv, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.BOTTOM).apply { leftMargin = px(14); bottomMargin = px(10) })
-            }), lyricsBox, negBox).toTypedArray()),
-            card(*listOfNotNull(stepsTv, stepsSb, line(field(seedEt), seedBtn), countRow, scoutBtn, fromPicture, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, loraBtn!!, refBoxV!!, startModeRow!!, imgStartBtn.takeIf { modelId != "mage" }, startThumbs.takeIf { modelId != "mage" }, keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!, yueLenBtn!!).toTypedArray()))),
+            }, lyricsBox, translationCard(), negBox).toTypedArray()),
+            card(*listOfNotNull(stepsTv, stepsSb, line(field(seedEt), seedBtn), countRow, scoutBtn, fromPicture, ratioLine, ratioRow, lockSw, sumRow, sumSb, ratioSw, sizeSb, sizeSbH, loraBtn!!, refBoxV!!, startModeRow!!, imgStartBtn.takeIf { modelId != "mage" }, startThumbs.takeIf { modelId != "mage" }, keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!, yueLenBtn!!).toTypedArray()))),
             *(if (nodeScreen) listOfNotNull(extendedDrawer()) else listOfNotNull(memTv, songBox, grid, albumRow, img, lockTv, askTv, reportTv!!, pager, saveRow, upRow, extendedDrawer().takeIf { Advanced.on && modelId != "mage" })).toTypedArray()).toTypedArray()))
         if (!prefs.contains("auto_save")) askSaveMode()
     }

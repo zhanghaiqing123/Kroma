@@ -183,8 +183,14 @@ class Models(private val ctx: Context) {
 
     /** The chosen packs that are completely on the phone (with the base). */
     fun installed(chip: Chip): List<Pack> {
-        if (manifest() == null || missing(baseFiles(chip)).isNotEmpty()) return emptyList()
-        return offered().filter { it.id in chosen && filesOf(it.id, chip).filter { f -> !f.extra }.let { f -> f.isNotEmpty() && missing(f).isEmpty() } }
+        if (manifest() == null) { Logs.add("models: manifest.json missing/unreadable at $root"); return emptyList() }
+        val mb = missing(baseFiles(chip))
+        if (mb.isNotEmpty()) { Logs.add("models: base files missing/changed: " + mb.take(5).joinToString { f -> f.path + " (清单 " + f.size / 1048576 + "MB, 盘上 " + java.io.File(root, f.path).length() / 1048576 + "MB)" }); return emptyList() }
+        val r = offered().filter { it.id in chosen && filesOf(it.id, chip).filter { f -> !f.extra }.let { f -> f.isNotEmpty() && missing(f).isEmpty() } }
+        if (r.isEmpty()) { val p = offered().firstOrNull { it.id in chosen }
+            if (p != null) { val mf = missing(filesOf(p.id, chip).filter { f -> !f.extra })
+                Logs.add("models: ${p.id} 未安装：${mf.size} 个文件缺失/尺寸不符，例：" + mf.take(4).joinToString { f -> f.path + " (清单 " + f.size / 1048576 + "MB, 盘上 " + java.io.File(root, f.path).length() / 1048576 + "MB)" }) } }
+        return r
     }
     fun has(id: String, chip: Chip) = installed(chip).any { it.id == id }
 

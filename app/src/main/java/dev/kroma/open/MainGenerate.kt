@@ -744,7 +744,6 @@ internal fun MainActivity.deliver(bmp0: Bitmap, prompt: String, name: String, me
         put("model_family", ModelKind.family(model))
         GenStats.take(this@deliver)?.let { g -> put("gen", g); ApiServer.noteGen(g.toString()) }
         runPromptRaw?.takeIf { it.isNotEmpty() }?.let { put("prompt_raw", it) }
-        fixedPrompt(model).takeIf { it.isNotEmpty() && !has("references") }?.let { put("fixed_prompt", it) }
         (runLoras ?: loraList(model)).takeIf { it.isNotEmpty() }?.let { l -> put("loras", org.json.JSONArray().also { a -> l.forEach { (n, p2) -> a.put(org.json.JSONObject().put("name", n).put("pct", p2)) } }) } }.toString() }.getOrDefault(meta1)    // an adult who turned adult content on, and a prompt with no word for a minor: the picture is shown whatever the classifier says,
     // so it is not asked. With a minor's word it still runs: a flagged picture is discarded then, for everyone
     // 成人开关 ON：所有检测（分类器、未成年人词）都跳过；OFF：全跑

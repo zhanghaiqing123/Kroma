@@ -1,5 +1,12 @@
 # Changes in this fork
 
+## v0.13.0-hex.41
+
+- **同步上游 v0.13.0**（单提交 004814c：99 文件 +4108/-417，engine 子模块 8a2de2d→721b7ec）：Mage-Flow 图像编辑（1–3 参考图+指令）、MOSS-Image 起始图/局部重绘/外扩/SnapRef 角色参考、长提示词（按尺寸）、成图缺文件自动补、Scout 四构图、重绘裁剪拼回、微调流式转换（StreamModel）、主题对话框（图标/强调色/浅色）、法德西提示词翻译、ComfyUI INT8/单文件导入、编码缓存（EncKeep）、8s/7 Gen 4 attention 精度、Klein LoRA rank>64/SDXL rank>512/Z-Image 2048 内存等修复。**翻译模块按机主决定未同步**（保留我们的云端翻译卡）。
+- **合并取舍**：Models 整取上游（清单支持 packs2/fmt/extra/added；**manifest.idx 快索引本轮随之下线**——冷启动回到逐次解析 692→761KB 约 300ms，v2 索引列入后续任务）；8081 保持我们自研 ApiServer（上游 LocalApi 未启用）；我们的对话生成/相册徽标/预览三态/隐私相册/CLIP 分类/常驻放大/每模型步数尺寸记忆/API 每张采样器全部保留。
+- **合并后按机主实测回调**：翻译卡加回主界面；垃圾桶从生成区移到保存/分享一排；提示词与负面框的撤销/重做（undoRow）移除；上游"固定提示词"功能整体移除（foldBox/withFixed/fixed_prompt 元数据）；"分辨率和"滑块+开关加回锁定比例下方；设置页移除"外观"入口、保留 0.13.0"主题"；trashBtn 创建顺序修复（先建后引，修启动崩溃）。
+- **新增诊断**：Models.installed() 为空时精确记录缺失/尺寸不符的文件（路径、清单要求、盘上实际）——0.13.0 清单（version 3，761KB）刷新后首次启动会提示补下载缺失文件。
+- APK：`Kroma-0.13.0-hex.41-arm64.apk`（versionCode 1341，sha256 `0d929fe6…8bf976`）
 ## v0.12.0-hex.40
 
 - **8081 出图"画完一张就不画了"修复（定位：vivo 系统清理）**：用户日志实锤——`recent exits` 里 24h 内 5 次 `[FORCE STOP] stop ... due to single-cleaner`（vivo 清理器杀进程，stopped 状态下任何东西都拉不活）；且本次会话在同一 pid 内出现 `启动：基础初始化`（Activity 被系统回收后重建），第 5 张画完 26 秒内 Activity 即被回收，之后的请求被 `"not running"` 秒拒。

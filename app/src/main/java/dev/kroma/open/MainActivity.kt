@@ -141,7 +141,6 @@ open class MainActivity : Activity() {
     internal lateinit var saveBtn: TextView
     internal var favSeg: TextView? = null           // 图片操作组：收藏（随历史相册状态换字）
     internal var upAlwaysSeg: TextView? = null      // 图片操作组：常驻放大（开关态换字）
-    internal var npuTv: TextView? = null            // NPU 频率 · 功耗监控（生成按钮行）
     internal lateinit var tempTv: TextView
     internal var graph: Graph.G? = null                 // the node graph on screen (extended mode), null on the plain screen
     internal var graphView: GraphView? = null           // its view: which node is at work, and the last picture in the Image node
@@ -916,7 +915,7 @@ open class MainActivity : Activity() {
             sizeModel = modelId
             if (sizeScalable(modelId) && (sizeW <= 0 || sizeH <= 0)) { val p = sizeOf(modelId, if (ratioIdx < RATIOS.size) ratioIdx else 0); sizeW = p.first; sizeH = p.second }
             val (w, h) = curSize(modelId, ratioIdx)
-            sizeSb.visibility = if (sizeScalable(modelId)) View.VISIBLE else View.GONE; sizeSbH.visibility = sizeSb.visibility
+            sizeSb.visibility = if (sizeScalable(modelId)) View.VISIBLE else View.GONE; sizeSbH.visibility = if (locked) View.GONE else sizeSb.visibility
             if (sizeScalable(modelId)) syncSizeBars()
             val sizeText = if (modelId == "yue") tr(R.string.a_song_style_above_lyrics_below)
                 else "$w×$h"
@@ -1306,7 +1305,7 @@ open class MainActivity : Activity() {
             saveSeg.visibility = v; upSeg.visibility = v
             stepsTv.visibility = v; stepsSb.visibility = v; ratioLine.visibility = v; ratioRow.visibility = v; lockSw.visibility = v
             sizeSb.visibility = if (on || !sizeScalable(modelId)) View.GONE else View.VISIBLE
-            sizeSbH.visibility = sizeSb.visibility
+            sizeSbH.visibility = if (locked) View.GONE else sizeSb.visibility
             // 提示词比例识别的一组：跟尺寸卡一起（在扩展模式与歌曲模式下隐藏）
             ratioSw.visibility = v
             ratioSumVisible(if (on) false else promptRatioOn())
@@ -1350,14 +1349,12 @@ open class MainActivity : Activity() {
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = px(18); rightMargin = px(18); bottomMargin = px(2) })
             addView(LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 addView(statusTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView((npuTv ?: note("", 11f).also { npuTv = it; it.gravity = Gravity.END }).apply { text = npuMonitor() },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = px(8); marginEnd = px(6) })
                 addView(downloadRow(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = px(8) }) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = px(18); rightMargin = px(18) })
             addView(LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(18), px(6), px(18), px(10)); goRow = this
-                addView(chatSmallBtn("提示词") { promptEtRef?.let { jumpTo(it) } }, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(6) })
-                addView(chatSmallBtn("图片") { if (this@MainActivity::img.isInitialized) jumpTo(img) }, LinearLayout.LayoutParams(0, px(48), 1f).apply { marginEnd = px(6) })
-                addView(goBtn, LinearLayout.LayoutParams(0, px(48), 2f)) }) }
+                addView(chatSmallBtn("提示词") { promptEtRef?.let { jumpTo(it) } }, LinearLayout.LayoutParams(0, px(44), 1f).apply { marginEnd = px(6) })
+                addView(chatSmallBtn("图片") { if (this@MainActivity::img.isInitialized) jumpTo(img) }, LinearLayout.LayoutParams(0, px(44), 1f).apply { marginEnd = px(6) })
+                addView(goBtn, LinearLayout.LayoutParams(0, px(44), 3f)) }) }
         if (nodeScreen) goRow = null; showDownloadRow()      // the new foot bar's rows as the download stands
         nextKind = "main"; show(column(*listOfNotNull(
             line(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -1392,7 +1389,7 @@ open class MainActivity : Activity() {
                 addView(field(promptEt).apply { setPadding(paddingLeft, paddingTop, paddingRight, px(34)) })
                 addView(lenTv, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.BOTTOM).apply { leftMargin = px(14); bottomMargin = px(10) })
             }, lyricsBox, translationCard(), negBox).toTypedArray()),
-            card(*listOfNotNull(stepsTv, stepsSb, line(field(seedEt), seedBtn), ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, sumRow, sumSb, ratioSw, loraBtn!!, refBoxV!!, startModeRow!!, imgStartBtn.takeIf { modelId != "mage" }, startThumbs.takeIf { modelId != "mage" }, countRow, scoutBtn, fromPicture, keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!, yueLenBtn!!).toTypedArray()))),
+            card(*listOfNotNull(stepsTv, stepsSb, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, sumRow, sumSb, ratioSw, loraBtn!!, refBoxV!!, startModeRow!!, imgStartBtn.takeIf { modelId != "mage" }, startThumbs.takeIf { modelId != "mage" }, keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!, line(field(seedEt), seedBtn), countRow, scoutBtn, fromPicture, yueLenBtn!!).toTypedArray()))),
             *(if (nodeScreen) listOfNotNull(extendedDrawer()) else listOfNotNull(memTv, songBox, grid, albumRow, img, lockTv, askTv, reportTv!!, pager, saveRow, upRow, extendedDrawer().takeIf { Advanced.on && modelId != "mage" })).toTypedArray()).toTypedArray()))
         if (!prefs.contains("auto_save")) askSaveMode()
     }
@@ -1463,12 +1460,11 @@ open class MainActivity : Activity() {
         override fun run() {
             val heatOn = Advanced.on && Advanced.showHeat && this@MainActivity::tempTv.isInitialized
             if (heatOn) heatLine(running)
-            npuTv?.let { it.text = npuMonitor() }
             if (running && this@MainActivity::bar.isInitialized) {
                 if (heatOn) tempTv.text = heat()
                 if (this@MainActivity::goBtn.isInitialized && !nodeScreen) {
                     val d = ((System.currentTimeMillis() / 400) % 3).toInt()
-                    goBtn.text = tr(R.string.generating_progress, (stepNow + 1).coerceAtLeast(0), stepsNow.coerceAtLeast(0)) + "…" + ".".repeat(d)
+                    goBtn.text = "图片生成中…" + ".".repeat(d)
                 }
             } else if (onScreen && android.os.SystemClock.uptimeMillis() - idleAt >= 2000) {
                 idleAt = android.os.SystemClock.uptimeMillis()

@@ -383,11 +383,10 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
         col.addView(toolSeg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(40)).apply { topMargin = px(6) })
     }
 
-    val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(10), px(6), px(10), px(6)) }
-    fun act(label: String, on: () -> Unit) = smallBtn(label, on).apply {
-        textSize = 10f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-        gravity = android.view.Gravity.CENTER; setPadding(px(2), 0, px(2), 0); includeFontPadding = false
-    }
+    // 操作栏：分段按钮组（与工具条同款）
+    val (bar, barBtns) = chatSeg(listOf("复制", "收藏", "保存", "分享", "用设置", "移入", "删除"), List(7) { 1f }, 40)
+    val copy = barBtns[0]; val fav = barBtns[1]; val save = barBtns[2]; val share = barBtns[3]
+    val useSet = barBtns[4]; val cls = barBtns[5]; val del = barBtns[6]
     var syncUi: () -> Unit = {}           // 操作后刷新信息/按钮态（预览不关）
     fun toastIt(msg: String) = android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
 
@@ -403,11 +402,11 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
 
     // ✨ 点图片进入放大查看（与主页结果预览同款：双指缩放、单指拖动、双击 1x/3x、点一下显示信息）
     img.setOnClickListener { if (cur.isFile) openHistoryZoom(cur) }
-    val copy = act(tr(R.string.history_copy_prompt)) {
+    copy.setOnClickListener {
         getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("prompt", curMeta.optString("prompt", "")))
         toastIt(tr(R.string.history_copied))
     }
-    val fav = act(if (History.fav(cur)) tr(R.string.history_faved) else tr(R.string.history_fav)) {
+    fav.setOnClickListener {
         val v = !History.fav(cur)
         History.setFav(cur, v)
         History.invalidate()
@@ -415,13 +414,13 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
         syncUi()
         onChanged()
     }
-    val save = act(tr(R.string.save)) {
+    save.setOnClickListener {
         runCatching { export(cur) }
             .onSuccess { toastIt(tr(R.string.saved)) }
             .onFailure { android.widget.Toast.makeText(this, it.message ?: "error", android.widget.Toast.LENGTH_LONG).show() }
     }
     // 「移入」：隐私 / 写实 / 动漫 / 3D / NSFW / 未分类 —— 移完不关预览，重指到新路径并提示
-    val cls = act(tr(R.string.priv_move)) {
+    cls.setOnClickListener {
         val names = listOf(tr(R.string.priv_title), "写实", "动漫", "3D", "NSFW", tr(R.string.cls_uncat))
         AlertDialog.Builder(this).setTitle(tr(R.string.priv_move)).setItems(names.toTypedArray()) { _, k ->
             val file = cur
@@ -455,15 +454,15 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
             onChanged()
         }.setNegativeButton(tr(R.string.cancel), null).show().also { it.setCanceledOnTouchOutside(false) }
     }
-    val share = act(tr(R.string.share)) {
+    share.setOnClickListener {
         runCatching { val u = FileProvider.getUriForFile(this@openHistoryFile, "$packageName.share", cur)
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)) }
             .onFailure { android.widget.Toast.makeText(this, it.message ?: "error", android.widget.Toast.LENGTH_LONG).show() }
     }
     // 主页预览并入：把这张图的模型/提示词/尺寸/步数/LoRA 读回主界面
-    val useSet = act(tr(R.string.use_these_settings)) { val m = curMeta.toString(); dlg.dismiss(); applyPictureMeta(m) }
+    useSet.setOnClickListener { val m = curMeta.toString(); dlg.dismiss(); applyPictureMeta(m) }
     // 删除：切到相邻一张继续预览（没有图了才关），不再直接退出
-    val del = act(tr(R.string.tr_delete_ok)) {
+    del.setOnClickListener {
         val gone = cur
         History.delete(gone)
         val idx = items.indexOfFirst { it.path == gone.path }
@@ -480,12 +479,9 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
         }
         onChanged()
     }
-    for ((i, v) in listOf(copy, fav, save, share, useSet, cls, del).withIndex()) {
-        bar.addView(v, LinearLayout.LayoutParams(0, px(40), 1f).apply { if (i > 0) marginStart = px(4) })
-    }
     col.addView(bar)
     col.addView(button(tr(R.string.close)) { dlg.dismiss() }.apply { setTextSize(12f); minHeight = px(46); minimumHeight = px(46) },
-        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(px(10), 0, px(10), px(10)) })
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, px(6), 0, px(10)) })
     val scroll = ScrollView(this).apply { addView(col) }
     root.addView(scroll)
 

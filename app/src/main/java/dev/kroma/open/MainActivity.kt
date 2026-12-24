@@ -919,6 +919,7 @@ open class MainActivity : Activity() {
             if (sizeScalable(modelId)) syncSizeBars()
             val sizeText = if (modelId == "yue") tr(R.string.a_song_style_above_lyrics_below)
                 else "$w×$h"
+            if (sizeTv.text.toString() != sizeText) sizeTv.text = sizeText   // 不变就不重排（hex.40 行为：切宽高比立即更新）
             limit = when (modelId) {   // the prompt's length limit, in characters
                 "anima" -> AnimaGen.CTX - 12
                 "yue" -> 3000

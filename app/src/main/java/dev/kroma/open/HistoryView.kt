@@ -8,8 +8,10 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.view.Gravity
+import android.view.WindowManager
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -329,15 +331,63 @@ internal fun MainActivity.openHistoryFile(f: File, onChanged: () -> Unit, siblin
         setPadding(px(14), px(8), px(14), px(8))
     }
     col.addView(info)
+    var cur = f
+    var curMeta = History.meta(cur)
+    val items = list.toMutableList()      // 滑动序列：删除后在这里同步增删
+
+    // 成图工具条（0.13.0 Tools.kt 的动作，分段按钮组样式）：按当前手机能跑的模型显隐，动作预设主界面后由生成按钮执行
+    fun toolGo(what: String, act: (File, Pair<Int, Int>) -> Unit) {
+        val f = cur; if (!f.isFile) return; if (running) return
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(f.absolutePath, o)
+        if (o.outWidth <= 0) return
+        Logs.add("preview tool: $what")
+        act(f, toolSize(o.outWidth, o.outHeight, curMeta.optInt("width") ?: 0, curMeta.optInt("height") ?: 0))
+    }
+    fun toolInpaint(f: File, size: Pair<Int, Int>) { val m = startModel(true) ?: return; dlg.dismiss(); if (toolSet(f, m, false, size)) maskDialog() }
+    val toolActs = ArrayList<Pair<String, () -> Unit>>()
+    if (startModel(true) != null) {
+        toolActs.add(tr(R.string.mode_out) to { toolGo("outpaint") { f, size ->
+            val m = startModel(true) ?: return@toolGo; val r = size.first.toDouble() / size.second
+            val to = RATIOS.indices.filter { Math.abs(Math.log(RATIOS[it].second.toDouble() / RATIOS[it].third / r)) > 0.08 }
+            AlertDialog.Builder(this).setTitle(tr(R.string.tool_out_title)).setItems(to.map { RATIOS[it].first }.toTypedArray()) { _, i ->
+                dlg.dismiss(); if (toolSet(f, m, false, sizeOf(m, to[i]), fit = true)) status(tr(R.string.tool_ready)) }
+                .setNegativeButton(tr(R.string.cancel), null).show().window?.setBackgroundDrawable(round(CARD, 20)) } })
+        toolActs.add(tr(R.string.mode_in) to { toolGo("inpaint", ::toolInpaint) })
+    }
+    if (startModel(false) != null) toolActs.add("img2img" to { toolGo("img2img") { f, size ->
+        val m = startModel(false) ?: return@toolGo; dlg.dismiss(); if (toolSet(f, m, false, size)) status(tr(R.string.this_picture_is_the_start_image)) } })
+    if (editModel() != null || editOffered()) {
+        fun toolSay(title: Int, wrap: (String) -> String, brush: Boolean = false) {
+            if (editModel() == null) { if (!running) { dlg.dismiss(); offerEdit { route() } }; return }
+            toolGo(if (brush) "remove" else "edit") { f, size ->
+                val et = EditText(this).apply { minLines = 2; gravity = Gravity.TOP; setSingleLine(false) }
+                val b = AlertDialog.Builder(this).setTitle(tr(title)).setView(column(et))
+                    .setPositiveButton("OK") { _, _ -> val t = et.text.toString().trim(); val m = editModel()
+                        if (t.isNotEmpty() && m != null) { dlg.dismiss(); if (toolSet(f, m, true, size, prompt = wrap(t))) status(tr(R.string.tool_ready)) } }
+                    .setNegativeButton(tr(R.string.cancel), null)
+                if (brush && startModel(true) != null) b.setNeutralButton(tr(R.string.tool_brush)) { _, _ -> toolInpaint(f, size) }
+                val d = b.create(); d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE); d.show()
+                d.window?.setBackgroundDrawable(round(CARD, 20)); et.requestFocus()
+            }
+        }
+        toolActs.add(tr(R.string.start_mode_edit) to { toolSay(R.string.tool_what_edit, { it }) })
+        toolActs.add(tr(R.string.tool_add) to { toolSay(R.string.tool_what_add, { "Add this to the picture: $it. Keep everything else unchanged." }) })
+        toolActs.add(tr(R.string.tool_remove) to { toolSay(R.string.tool_what_remove, { "Remove this from the picture: $it. Keep everything else unchanged." }, brush = true) })
+        toolActs.add(tr(R.string.tool_ref) to { toolGo("reference") { f, size ->
+            val m = editModel() ?: return@toolGo; dlg.dismiss(); if (toolSet(f, m, true, size, addRef = true)) status(tr(R.string.this_picture_is_the_reference_now)) } })
+    }
+    if (toolActs.isNotEmpty()) {
+        val (toolSeg, toolBtns) = chatSeg(toolActs.map { it.first }, List(toolActs.size) { 1f }, 40)
+        toolActs.forEachIndexed { i, (_, act) -> toolBtns[i].setOnClickListener { act() } }
+        col.addView(toolSeg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(40)).apply { topMargin = px(6) })
+    }
 
     val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(10), px(6), px(10), px(6)) }
     fun act(label: String, on: () -> Unit) = smallBtn(label, on).apply {
         textSize = 10f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         gravity = android.view.Gravity.CENTER; setPadding(px(2), 0, px(2), 0); includeFontPadding = false
     }
-    var cur = f
-    var curMeta = History.meta(cur)
-    val items = list.toMutableList()      // 滑动序列：删除后在这里同步增删
     var syncUi: () -> Unit = {}           // 操作后刷新信息/按钮态（预览不关）
     fun toastIt(msg: String) = android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
 

@@ -4,7 +4,8 @@
 
 - **同步上游 v0.13.1**（fc1cd7e：8 文件 +79/-55）：Krea 2 大缓冲移出应用堆（长提示词/多 LoRA/大图不再 OOM 闪退）；Mage-Flow 在 INT8-only 芯片（8s Gen 3/4）出白线花图的修复；改文本的 Krea LoRA 全部上 NPU 计算（长提示词+多个此类 LoRA 的准备时间大减）。
 - **修尺寸标签不更新**：上游 0.13.0 重构 refresh() 时把 `sizeTv.text` 的回写丢了——切宽高比/动滑块前"宽高比"旁的具体分辨率一直空白。已按 hex.40 行为补回（值变化才写，避免重排）。
-- APK：`Kroma-0.13.1-hex.42-arm64.apk`（versionCode 1342，sha256 `7d7905d6…636ede`）
+- **成图工具条移植进单张预览页**（0.13.0 Tools.kt 动作，分段按钮组样式，插在信息与操作栏之间）：外扩（选目标比例）/ 重绘（预设后进蒙版）/ img2img / Mage 编辑 / 加图 / 移除（可转画笔）/ 用作参考——按当前手机装了的模型自动显隐（缺编辑模型时引导进扩展模式下载）；动作预设主界面的模式/尺寸/起始图后关闭预览，由生成按钮执行；`startModel/editModel/toolSet/toolSize` 改 internal 供复用。manifest.idx v2 索引按机主决定不做（冷启动一次 ~300ms 可接受）。
+- APK：`Kroma-0.13.1-hex.42-arm64.apk`（versionCode 1342，sha256 `27784fdc…0f74f`）
 ## v0.13.0-hex.41
 
 - **同步上游 v0.13.0**（单提交 004814c：99 文件 +4108/-417，engine 子模块 8a2de2d→721b7ec）：Mage-Flow 图像编辑（1–3 参考图+指令）、MOSS-Image 起始图/局部重绘/外扩/SnapRef 角色参考、长提示词（按尺寸）、成图缺文件自动补、Scout 四构图、重绘裁剪拼回、微调流式转换（StreamModel）、主题对话框（图标/强调色/浅色）、法德西提示词翻译、ComfyUI INT8/单文件导入、编码缓存（EncKeep）、8s/7 Gen 4 attention 精度、Klein LoRA rank>64/SDXL rank>512/Z-Image 2048 内存等修复。**翻译模块按机主决定未同步**（保留我们的云端翻译卡）。

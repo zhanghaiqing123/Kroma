@@ -20,14 +20,14 @@ import java.io.File
 
 /** The model a start picture goes to: the one on screen when it takes one, else the first installed that does. [mask]: with a painted
  *  mask or an outpainted border (not Klein) */
-private fun MainActivity.startModel(mask: Boolean): String? {
+internal fun MainActivity.startModel(mask: Boolean): String? {
     val have = models.installed(chip ?: return null).map { it.id }
     val can = listOf("krea", "anima", "moss") + if (mask) emptyList() else listOf("klein", "klein9")
     fun ok(m: String) = m in can && m in have && (m != "moss" || MossGen.encoderDir(models.root) != null)
     return loraModel.takeIf { ok(it) } ?: can.firstOrNull { ok(it) }
 }
 /** The model an edit goes to: Mage-Flow (in Krea 2's place) or Klein, the one on screen first */
-private fun MainActivity.editModel(): String? {
+internal fun MainActivity.editModel(): String? {
     val have = models.installed(chip ?: return null).map { it.id }
     fun ok(m: String) = m in have && canEdit(m)
     return loraModel.takeIf { ok(it) } ?: if (MageGen.present(models.root)) "mage" else listOf("klein9", "klein").firstOrNull { ok(it) }
@@ -38,7 +38,7 @@ internal fun toolSize(w: Int, h: Int, metaW: Int, metaH: Int): Pair<Int, Int> =
     if (metaW > 0 && metaH > 0 && Math.abs(Math.log(w.toDouble() / h * metaH / metaW)) < 0.03) metaW to metaH else fitArea(w, h, 1024.0 * 1024)
 
 /** [f] as the only start picture (or reference) of [model], in the mode [edit], at [size]; the main screen drawn again */
-private fun MainActivity.toolSet(f: File, model: String, edit: Boolean, size: Pair<Int, Int>, fit: Boolean = false, prompt: String? = null, addRef: Boolean = false): Boolean {
+internal fun MainActivity.toolSet(f: File, model: String, edit: Boolean, size: Pair<Int, Int>, fit: Boolean = false, prompt: String? = null, addRef: Boolean = false): Boolean {
     val to = if (addRef && editMode(model)) refSlots().firstOrNull { !it.isFile } ?: run { status(tr(R.string.up_to_3_references_remove_one)); return false } else imgStart()
     val ok = runCatching {
         if (to == imgStart()) { refSlots().drop(1).forEach { it.delete() }; imgMask().delete(); Stitch.forget(cacheDir) }

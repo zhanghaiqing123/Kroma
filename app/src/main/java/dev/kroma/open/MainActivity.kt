@@ -128,6 +128,7 @@ open class MainActivity : Activity() {
         // shots 里既可能是缓存副本，也可能直接是历史文件（重启后恢复的会话没有映射）——两种都对上，缺一个就不同步
         val i = shots.indexOfFirst { it.first.path == historyFile.path || (cache != null && it.first.path == cache.path) }
         if (i < 0) { buttons(); return }
+        shots.removeAt(i)
         if (shots.isEmpty()) {
             shotAt = -1; img.setImageBitmap(null); lastBitmap = null; lastFile = null; lastMeta = null
         } else {

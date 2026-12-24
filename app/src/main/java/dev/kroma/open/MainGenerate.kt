@@ -877,7 +877,13 @@ internal fun MainActivity.reloadPictures(last: String? = lastFile?.absolutePath,
 internal fun MainActivity.showShot(i: Int, force: Boolean = false) {
     if (i < 0 || i >= shots.size || (i == shotAt && !force)) return
     val (f, meta0) = shots[i]
-    val bmp = android.graphics.BitmapFactory.decodeFile(f.absolutePath) ?: return
+    val bmp = android.graphics.BitmapFactory.decodeFile(f.absolutePath)
+    if (bmp == null) {   // 缓存已不在（被删除等）：移除坏条目，跳到相邻一张，不卡在空位
+        shots.removeAt(i)
+        if (shots.isEmpty()) { shotAt = -1; img.setImageBitmap(null); lastBitmap = null; lastFile = null; lastMeta = null; buttons(); return }
+        showShot((if (i > 0) i - 1 else 0).coerceAtMost(shots.size - 1), force = true)
+        return
+    }
     // the pictures of an earlier start come back without their settings: read once from the PNG
     val meta = meta0 ?: runCatching { PngMeta.read(f.readBytes()) }.getOrNull()?.also { shots[i] = f to it }
     shotAt = i; img.setImageBitmap(bmp); lastBitmap = bmp; lastFile = f; lastMeta = meta; buttons()

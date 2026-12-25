@@ -180,11 +180,11 @@ internal fun MainActivity.generate(jobs: List<Job>) {
         var made = 0
         // an Anima generator serves the pictures of a run for as long as they share size and LoRA: see AnimaGen.close
         var agKept: AnimaGen? = null; var agKey = ""
+        var lastTRun = 0L
         try {
             val root = models.root
             val qtok = QwenTok(File(root, "tok"))
             val trDone = HashMap<String, String>(); trSource = null; trText = null
-            var lastTRun = 0L
     for (k in 0 until count) {
                 scoutTake()
                 if (stopRequested) break
@@ -329,7 +329,7 @@ internal fun MainActivity.generate(jobs: List<Job>) {
             ApiServer.finish(made > 0, null)   // mod: 接口任务在这里收尾
             GenService.stop(this, if (made > 0) tr(if (prefs.getBoolean("auto_save", false)) R.string.picture_s_saved else R.string.picture_s_ready, made) else null)
             runOnUiThread { val then = afterRun; afterRun = null
-            if (made > 0 && !stopRequested) { status("图片已生成"); android.widget.Toast.makeText(this, "图片已生成", Toast.LENGTH_SHORT).show(); then?.let { ticker.post { it() } } }
+            if (made > 0 && !stopRequested) { val tt = (System.currentTimeMillis() - lastTRun) / 1000.0; status("图片已生成 · %.1fs".format(tt)); android.widget.Toast.makeText(this, "图片已生成 · %.1fs".format(tt), Toast.LENGTH_SHORT).show(); then?.let { ticker.post { it() } } }
                 running = false; graphView?.let { if (it.active != "upscale") { it.active = null; it.progress = -1f; it.locked = false } }; goBtn.text = tr(R.string.generate); bar.visibility = View.INVISIBLE; lockTv.visibility = View.GONE; window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 buttons(); showMemory(); scout?.let { s -> scout = null; scoutDone(s) } }
         }

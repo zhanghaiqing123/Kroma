@@ -558,13 +558,15 @@ internal fun historyInfo(m: JSONObject): String {
     out.add(if (m.optString("source") == "api") "来源：端口调用" else "来源：界面生成")
     m.optJSONObject("gen")?.let { g ->
         val sec = g.optDouble("seconds", -1.0)
-        if (sec >= 0) { out.add("耗时 ${"%.1f".format(sec)}s") }
+        val upS = m.optDouble("upscale_s", 0.0)   // 从 meta 读取（不在 gen 里）
+        if (sec >= 0) { out.add("耗时 ${"%.1f".format(sec + upS)}s") }
         val stage = ArrayList<String>()
         g.optDouble("text_encoder_s", -1.0).takeIf { it >= 0 }?.let { stage.add("编码 %.1fs".format(it)) }
         g.optInt("prompt_tokens", 0).takeIf { it > 0 }?.let { stage.add("${it} tokens") }
         g.optDouble("refiner_s", -1.0).takeIf { it >= 0 }?.let { stage.add("refiner %.1fs".format(it)) }
         g.optDouble("dit_s", -1.0).takeIf { it >= 0 }?.let { stage.add("DiT %.1fs".format(it)) }
         g.optDouble("vae_s", -1.0).takeIf { it >= 0 }?.let { stage.add("VAE %.1fs".format(it)) }
+        upS.takeIf { it > 0 }?.let { stage.add("放大 %.1fs".format(it)) }
         if (stage.isNotEmpty()) out.add("阶段：" + stage.joinToString(" · "))
         if (g.has("battery_start_c")) {
             val a = g.optDouble("battery_start_c"); val b = g.optDouble("battery_end_c")

@@ -559,7 +559,8 @@ internal fun historyInfo(m: JSONObject): String {
     m.optJSONObject("gen")?.let { g ->
         val sec = g.optDouble("seconds", -1.0)
         val upS = m.optDouble("upscale_s", 0.0)   // 从 meta 读取（不在 gen 里）
-        if (sec >= 0) { out.add("耗时 ${"%.1f".format(sec + upS)}s") }
+        val totalS = m.optDouble("total_s", -1.0)
+        if (totalS >= 0) { out.add("耗时 %.1fs".format(totalS)) } else if (sec >= 0) { out.add("耗时 %.1fs".format(sec + upS)) }
         val stage = ArrayList<String>()
         g.optDouble("text_encoder_s", -1.0).takeIf { it >= 0 }?.let { stage.add("编码 %.1fs".format(it)) }
         g.optInt("prompt_tokens", 0).takeIf { it > 0 }?.let { stage.add("${it} tokens") }

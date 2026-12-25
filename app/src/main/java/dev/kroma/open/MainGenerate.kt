@@ -773,11 +773,14 @@ internal fun MainActivity.deliver(bmp0: Bitmap, prompt: String, name: String, me
     var f = keep(bmp, name, meta)
     synchronized(pending) { pending.remove(f) }
     val always = prefs.getBoolean("upscale_always", false) && model != "yue"
-    // 单一副本：历史文件即主页文件（删除/收藏在任一处都精确同步），Pictures 中转份立即删掉
-    var hf = History.save(this, bmp, meta, f)
-    if (hf != null) { synchronized(pending) { pending.remove(f); pending.add(hf) }; runCatching { f.delete() }; f = hf }
-    ApiServer.noteFile(f)
-    // 常驻放大：同步做一次 2x，把结果当作本次的成品（历史、界面、端口都只看到放大图）
+    // 单一副本：入历史后 Pictures 中转份立即删除，历史文件即主页文件（删除/收藏在任一处都精确同步）
+    fun promote(pf: File, bmpSrc: Bitmap, m: String): File {
+        val h = History.save(this, bmpSrc, m, pf)
+        if (h != null) { synchronized(pending) { pending.remove(pf); pending.add(h) }; runCatching { pf.delete() }; ApiServer.noteFile(h); return h }
+        ApiServer.noteFile(pf); return pf
+    }
+    if (!always) f = promote(f, bmp, meta)
+    // 常驻放大：同步做一次 2x，把结果当作本次的成品（历史、界面、端口都只看到放大图；原图不入历史——hex.40 保存点）
     if (always) {
         status(tr(R.string.upscaling_2x))
         val upBmp = runCatching {
@@ -791,13 +794,11 @@ internal fun MainActivity.deliver(bmp0: Bitmap, prompt: String, name: String, me
                     .put("upscaled_from_w", bmp.width).put("upscaled_from_h", bmp.height).toString()
             }.getOrDefault(meta)
             val upF = keep(upBmp, "kroma_x2_${System.currentTimeMillis() / 1000}", upMeta)
-            synchronized(pending) { pending.remove(upF) }
-            val upH = History.save(this, upBmp, upMeta, upF)
-            if (upH != null) { synchronized(pending) { pending.add(upH) }; runCatching { upF.delete() }; f = upH } else f = upF
-            ApiServer.noteFile(f)   // 端口只返回放大图
+            f = promote(upF, upBmp, upMeta)
             runOnUiThread { img.setImageBitmap(upBmp); lastBitmap = upBmp; lastFile = f; lastMeta = upMeta; addShot(f, upMeta); if (!running) buttons() }
             return true
         }
+        f = promote(f, bmp, meta)   // 放大失败：原图入历史（hex.40 回退行为）
     }
     blurred = null
     runOnUiThread { img.setImageBitmap(bmp); lastBitmap = bmp; lastFile = f; lastMeta = meta; addShot(f, meta); if (!running) buttons() }

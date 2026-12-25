@@ -771,39 +771,34 @@ internal fun MainActivity.deliver(bmp0: Bitmap, prompt: String, name: String, me
             return false
         }
     }
-    var f = keep(bmp, name, meta)
-    synchronized(pending) { pending.remove(f) }
+    // 单一副本：直接存入历史图册（无 Pictures 中转）
+    val f = History.save(this, bmp, meta) ?: return false
+    ApiServer.noteFile(f)
     val always = prefs.getBoolean("upscale_always", false) && model != "yue"
-    // 单一副本：入历史后 Pictures 中转份立即删除，历史文件即主页文件（删除/收藏在任一处都精确同步）
-    fun promote(pf: File, bmpSrc: Bitmap, m: String): File {
-        val h = History.save(this, bmpSrc, m, pf)
-        if (h != null) { synchronized(pending) { pending.remove(pf); pending.add(h) }; runCatching { pf.delete() }; ApiServer.noteFile(h); return h }
-        ApiServer.noteFile(pf); return pf
-    }
-    if (!always) f = promote(f, bmp, meta)
-    // 常驻放大：同步做一次 2x，把结果当作本次的成品（历史、界面、端口都只看到放大图；原图不入历史——hex.40 保存点）
     if (always) {
-        // 常驻放大只保留放大图：原图中转份删掉（否则重启后 reloadPictures 会把它读回来，看起来"又冒出来了"）
-        runCatching { f.delete(); synchronized(pending) { pending.remove(f) } }
         status(tr(R.string.upscaling_2x))
+        val tUp = System.currentTimeMillis()
         val upBmp = runCatching {
             Upscale.esrgan2x(bmp, File(models.root, "onnx/esr"), { stopRequested }) { d, n ->
                 runOnUiThread { status(tr(R.string.upscaling, d, n)) }
             }
         }.getOrNull()
         if (upBmp != null) {
-            val tUp = System.currentTimeMillis()
             val upMeta = runCatching {
                 org.json.JSONObject(meta).put("width", upBmp.width).put("height", upBmp.height)
-                    .put("upscaled_from_w", bmp.width).put("upscaled_from_h", bmp.height).toString()
+                    .put("upscaled_from_w", bmp.width).put("upscaled_from_h", bmp.height)
+                    .put("upscale_s", (System.currentTimeMillis() - tUp) / 1000.0).toString()
             }.getOrDefault(meta)
-            val upF = keep(upBmp, "kroma_x2_${System.currentTimeMillis() / 1000}", upMeta)
-            f = promote(upF, upBmp, upMeta)
+            val upH = History.save(this, upBmp, upMeta)
+            if (upH != null) f = upH
+            ApiServer.noteFile(f)
             runOnUiThread { img.setImageBitmap(upBmp); lastBitmap = upBmp; lastFile = f; lastMeta = upMeta; addShot(f, upMeta); if (!running) buttons() }
             return true
         }
-        f = promote(f, bmp, meta)   // 放大失败：原图入历史（hex.40 回退行为）
+        // 放大失败：原图已在历史（上方已存），不额外处理
     }
+    blurred = null
+    runOnUiThread { img.setImageBitmap(bmp); lastBitmap = bmp; lastFile = f; lastMeta = meta; addShot(f, meta); if (!running) buttons() }
     blurred = null
     runOnUiThread { img.setImageBitmap(bmp); lastBitmap = bmp; lastFile = f; lastMeta = meta; addShot(f, meta); if (!running) buttons() }
     graphView?.let { it.picture = bmp; it.active = if (afterRun != null) "upscale" else null; it.progress = -1f }
@@ -869,14 +864,17 @@ internal fun MainActivity.addShot(f: File, meta: String?) {
  * picture, and the one on screen ([last] if it is still there, else the newest).
  */
 internal fun MainActivity.reloadPictures(last: String? = lastFile?.absolutePath, lastMetaText: String? = lastMeta) {
-    val kept = Pictures.all(this); val done = Pictures.saved(this)
-    synchronized(pending) { pending.clear(); pending.addAll(kept.filter { it.name !in done }) }
-    shots.clear(); kept.takeLast(maxOf(50, Pictures.max(this))).forEach { shots.add(it to null) }
-    val same = last?.let(::File)?.takeIf { it.isFile && it in kept }
-    lastFile = same ?: kept.lastOrNull()
+    // 统一储存：主页会话列表直接读历史图册（不再经过 Pictures 中转）
+    val files = History.all(this).sortedByDescending { it.lastModified() }
+    shots.clear()
+    files.takeLast(50).forEach { shots.add(it to History.meta(it).toString()) }
+    val same = last?.let(::File)?.takeIf { it.isFile && it in files }
+    lastFile = same ?: files.lastOrNull()
     lastBitmap = lastFile?.let { runCatching { android.graphics.BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() }
-    lastMeta = (if (same != null) lastMetaText else null) ?: lastFile?.let { runCatching { PngMeta.read(it.readBytes()) }.getOrNull() }
+    lastMeta = (if (same != null) lastMetaText else null) ?: lastFile?.let { History.meta(it).toString() }
     shotAt = shots.indexOfFirst { it.first == lastFile }.let { if (it < 0) shots.size - 1 else it }
+    synchronized(pending) { pending.clear() }
+}
 }
 
 /**

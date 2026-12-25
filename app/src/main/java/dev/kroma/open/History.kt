@@ -57,7 +57,7 @@ object History {
     fun setFav(f: File, v: Boolean) { runCatching { jsonOf(f).writeText(meta(f).put("fav", v).toString()) } }
     /** 历史文件被删除后的通知（主页会话图联动：MainActivity 挂上 removeShotForHistory） */
     var onDelete: ((File) -> Unit)? = null
-    fun delete(f: File) { val ok = f.delete(); jsonOf(f).delete(); Logs.add("history deleted: ${f.name} ${if (ok) "ok" else "FAILED"}"); onDelete?.invoke(f) }
+    fun delete(f: File) { val ok = f.delete(); jsonOf(f).delete(); invalidate(); Logs.add("history deleted: ${f.name} ${if (ok) "ok" else "FAILED"}"); onDelete?.invoke(f) }
 
 
     /** 按字节计（KB）的内存缩略图缓存：约为堆的 1/8，滑动时命中率更高 */

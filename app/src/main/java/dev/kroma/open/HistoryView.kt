@@ -112,7 +112,7 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
     adapter = HistAdapter(this, object : HistAdapter.Listener {
         override fun onClick(f: File) {
             if (selecting) { if (!sel.remove(f)) sel.add(f); adapter.selecting = true; adapter.sel = sel.toSet(); adapter.notifyDataSetChanged(); title.text = "${tr(R.string.history_selected)} ${sel.size}" }
-            else openHistoryFile(f, { fill() }, currentFiles)
+            else openHistoryFile(f, { badgeDirty = true; fill() }, currentFiles)
         }
         override fun onLong(f: File) {
             if (!selecting) { selecting = true; sel.add(f) }
@@ -186,6 +186,7 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
     paintChips = { paint() }
     paint()
 
+    var badgeDirty = false   // 收藏等元数据操作后：列表不变也需重绑（角标/选框）
     fill = {
         title.text = if (selecting) "${tr(R.string.history_selected)} ${sel.size}" else (if (privateMode) tr(R.string.priv_title) else tr(R.string.history_title))
         bar.visibility = if (selecting) View.VISIBLE else View.GONE
@@ -194,7 +195,8 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
         currentFiles = files
         adapter.selecting = selecting
         adapter.sel = sel.toSet()
-        adapter.submit(files.take(shown), files.size > shown, files.size - shown)
+        adapter.submit(files.take(shown), files.size > shown, files.size - shown, selecting || badgeDirty)
+        badgeDirty = false
         if (files.isEmpty()) title.text = if (selecting) "${tr(R.string.history_selected)} ${sel.size}" else tr(R.string.history_title)
     }
 
@@ -207,7 +209,7 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
         if (selectable.isNotEmpty() && sel.containsAll(selectable)) sel.clear() else { sel.clear(); sel.addAll(selectable) }
         fill()
     }
-    val favBtn = act3(tr(R.string.history_fav)) { for (f in sel) History.setFav(f, true); selecting = false; sel.clear(); fill() }
+    val favBtn = act3(tr(R.string.history_fav)) { for (f in sel) History.setFav(f, true); badgeDirty = true; selecting = false; sel.clear(); fill() }
     // 批量「移入」：隐私 / 写实 / 动漫 / 3D / NSFW / 未分类，补全或修正自动分类
     val moveBtn = act3(tr(R.string.priv_move)) {
         val names = listOf(tr(R.string.priv_title), "写实", "动漫", "3D", "NSFW", tr(R.string.cls_uncat))
@@ -586,14 +588,14 @@ internal class HistAdapter(private val act: MainActivity, private val l: Listene
     var hiddenCount = 0                       // 未显示的张数（按钮文字用）
     class VH(val v: android.view.View) : androidx.recyclerview.widget.RecyclerView.ViewHolder(v)
 
-    fun submit(list: List<File>, more: Boolean, hidden: Int) {
+    fun submit(list: List<File>, more: Boolean, hidden: Int, force: Boolean = false) {
         val old = items; val oldMore = hasMore
         // 公共前缀必须逐项比对：移入分组不改列表长度、只改中间项的路径（File 位置变了），
         // 只比首尾会漏掉 → 旧路径还绑在缩略图点击上，点开就是空预览（要切分组页才恢复）
         var prefix = old.isNotEmpty() && list.size >= old.size
         if (prefix) for (i in old.indices) if (old[i] != list[i]) { prefix = false; break }
         items = list; hasMore = more; hiddenCount = hidden
-        if (!prefix) { notifyDataSetChanged(); return }
+        if (!prefix || force) { notifyDataSetChanged(); return }
         val added = list.size - old.size
         if (added > 0) {
             notifyItemRangeInserted(old.size, added)

@@ -326,7 +326,8 @@ internal fun MainActivity.generate(jobs: List<Job>) {
             // a picture asked for over the local API: answered (the picture, or why there is none: stopped, filtered, an error)
             ApiServer.finish(made > 0, null)   // mod: 接口任务在这里收尾
             GenService.stop(this, if (made > 0) tr(if (prefs.getBoolean("auto_save", false)) R.string.picture_s_saved else R.string.picture_s_ready, made) else null)
-            runOnUiThread { rootScroll?.post { rootScroll?.fullScroll(View.FOCUS_DOWN) }; val then = afterRun; afterRun = null; if (made > 0 && !stopRequested) then?.let { ticker.post { it() } }
+            runOnUiThread { val then = afterRun; afterRun = null
+            if (made > 0 && !stopRequested) { status("图片已生成"); android.widget.Toast.makeText(this, "图片已生成", Toast.LENGTH_SHORT).show(); picDotOn(); then?.let { ticker.post { it() } } }
                 running = false; graphView?.let { if (it.active != "upscale") { it.active = null; it.progress = -1f; it.locked = false } }; goBtn.text = tr(R.string.generate); bar.visibility = View.INVISIBLE; lockTv.visibility = View.GONE; window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 buttons(); showMemory(); scout?.let { s -> scout = null; scoutDone(s) } }
         }

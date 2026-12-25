@@ -843,9 +843,8 @@ internal fun MainActivity.buttons() {
     extraBtns.forEach { it.isEnabled = lastFile != null && !running }
     favSeg?.text = if (lastFile?.let { f -> History.fav(historyTwinOf(f) ?: f) } == true) "已收藏" else tr(R.string.history_fav)
     reportTv?.visibility = if (lastFile != null && BuildConfig.REPORT_LINK) View.VISIBLE else View.GONE   // the store edition only
-    val shownWaits = lastFile?.let { f -> synchronized(pending) { f in pending } } == true
-    saveBtn.isEnabled = shownWaits && !running
-    saveBtn.text = if (lastFile != null && !shownWaits) tr(R.string.saved) else tr(R.string.save)
+    saveBtn.isEnabled = lastFile != null && !running
+    saveBtn.text = tr(R.string.save)
     val song = loraModel == "yue"                          // the song's screen shows none of the picture's own controls
     if (song) reportTv?.visibility = View.GONE
     // no picture and nothing running: the picture and its rows go (a run shows its previews there, so they come back with it)
@@ -900,8 +899,8 @@ internal fun MainActivity.showShot(i: Int, force: Boolean = false) {
 
 internal fun MainActivity.saveShown() {
     val f = lastFile ?: return
-    if (synchronized(pending) { pending.remove(f) }) { val u = export(f); val ok = u != null; if (u != null) { Pictures.markSaved(this, f); Pictures.setSavedAt(this, f, u) } else synchronized(pending) { pending.add(f) }
-        Logs.add("saved 1 to the ${where()}: $ok"); status(savedMsg(if (ok) 1 else 0)) }
+    val u = export(f)
+    Logs.add("saved 1 to the ${where()}: ${u != null}"); status(savedMsg(if (u != null) 1 else 0))
     buttons()
 }
 
@@ -1015,7 +1014,16 @@ internal fun MainActivity.favToggle() {
 /** 删除当前图：删历史那份（主页会话缓存由 onDelete 钩子同步移除并自动跳相邻一张） */
 internal fun MainActivity.delShown() {
     val f = lastFile ?: return
-    History.delete(historyTwinOf(f) ?: f)
+    val t = historyTwinOf(f) ?: f
+    // 防误删：收藏图需确认
+    if (History.fav(t)) {
+        AlertDialog.Builder(this).setTitle("删除收藏图片")
+            .setMessage("这张图片已收藏，确定要删除吗？")
+            .setPositiveButton("删除") { _, _ -> History.delete(t); History.invalidate() }
+            .setNegativeButton("取消", null).show()
+        return
+    }
+    History.delete(t)
     History.invalidate()
 }
 

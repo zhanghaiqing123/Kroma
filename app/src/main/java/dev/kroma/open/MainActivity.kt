@@ -1102,7 +1102,7 @@ open class MainActivity : Activity() {
         lockTv = note(tr(R.string.much_slower_if_the_screen)).apply { visibility = View.GONE }
         askTv = note(tr(R.string.sending_the_log_helps_even)).apply {
             visibility = View.GONE; setTextColor(ACCENT); setOnClickListener { visibility = View.GONE; bugReport() } }
-        img = ImageView(this).apply { adjustViewBounds = true }
+        img = ImageView(this).apply { adjustViewBounds = true; maxHeight = (resources.displayMetrics.heightPixels * 0.45).toInt() }
         val songBox = songPanel()
         reportTv = note(tr(R.string.report_this_picture), 12f).apply { visibility = View.GONE; paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG; setOnClickListener { reportPicture() } }
         goBtn = primary(tr(R.string.generate)) {

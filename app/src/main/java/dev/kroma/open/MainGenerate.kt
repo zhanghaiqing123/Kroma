@@ -772,7 +772,7 @@ internal fun MainActivity.deliver(bmp0: Bitmap, prompt: String, name: String, me
         }
     }
     // 单一副本：直接存入历史图册（无 Pictures 中转）
-    val f = History.save(this, bmp, meta) ?: return false
+    var f = History.save(this, bmp, meta) ?: return false
     ApiServer.noteFile(f)
     val always = prefs.getBoolean("upscale_always", false) && model != "yue"
     if (always) {
@@ -874,7 +874,6 @@ internal fun MainActivity.reloadPictures(last: String? = lastFile?.absolutePath,
     lastMeta = (if (same != null) lastMetaText else null) ?: lastFile?.let { History.meta(it).toString() }
     shotAt = shots.indexOfFirst { it.first == lastFile }.let { if (it < 0) shots.size - 1 else it }
     synchronized(pending) { pending.clear() }
-}
 }
 
 /**

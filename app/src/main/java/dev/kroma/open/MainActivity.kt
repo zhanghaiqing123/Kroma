@@ -140,6 +140,8 @@ open class MainActivity : Activity() {
     internal lateinit var pager: LinearLayout; internal lateinit var pagerTv: TextView
     internal lateinit var saveBtn: TextView
     internal var favSeg: TextView? = null           // 图片操作组：收藏（随历史相册状态换字）
+    internal var picDock: android.widget.FrameLayout? = null   // 图片操作区固定高度容器（宽高比变化不再顶动按钮）
+    internal var picDockH = 0                                  // 锁定的高度值（首次测量后固定）
     internal var picDot: View? = null               // 图片跳转按钮的呼吸灯
     internal var picDotAnim: android.animation.ValueAnimator? = null
     internal var upAlwaysSeg: TextView? = null      // 图片操作组：常驻放大（开关态换字）
@@ -1102,7 +1104,7 @@ open class MainActivity : Activity() {
         lockTv = note(tr(R.string.much_slower_if_the_screen)).apply { visibility = View.GONE }
         askTv = note(tr(R.string.sending_the_log_helps_even)).apply {
             visibility = View.GONE; setTextColor(ACCENT); setOnClickListener { visibility = View.GONE; bugReport() } }
-        img = ImageView(this).apply { adjustViewBounds = true; maxHeight = (resources.displayMetrics.heightPixels * 0.45).toInt() }
+        img = ImageView(this).apply { adjustViewBounds = true }
         val songBox = songPanel()
         reportTv = note(tr(R.string.report_this_picture), 12f).apply { visibility = View.GONE; paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG; setOnClickListener { reportPicture() } }
         goBtn = primary(tr(R.string.generate)) {
@@ -1396,7 +1398,11 @@ open class MainActivity : Activity() {
             }, lyricsBox, translationCard(), negBox).toTypedArray()),
             card(*listOfNotNull(stepsTv, stepsSb, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, sumRow, sumSb, ratioSw, loraBtn!!, line(field(seedEt), seedBtn), keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!, yueLenBtn!!).toTypedArray()),
             card(foldBox("ext", "拓展", column(*listOfNotNull(startModeRow!!, imgStartBtn, startThumbs, refBoxV!!, countRow, scoutBtn, fromPicture).toTypedArray())) { if (imgStart().isFile) "已选起始图" else "" }))),
-            *(if (nodeScreen) listOfNotNull(extendedDrawer()) else listOfNotNull(memTv, songBox, grid, albumRow, img, lockTv, askTv, reportTv!!, pager, saveRow, upRow, extendedDrawer().takeIf { Advanced.on && modelId != "mage" })).toTypedArray()).toTypedArray()))
+            *(if (nodeScreen) listOfNotNull(extendedDrawer()) else listOfNotNull(memTv, songBox, grid, albumRow, img, lockTv,
+                android.widget.FrameLayout(this).apply { picDock = this
+                    addView(android.widget.LinearLayout(this@MainActivity).apply { orientation = android.widget.LinearLayout.VERTICAL
+                        addView(askTv); addView(reportTv); addView(pager); addView(saveRow); addView(upRow) }) },
+                extendedDrawer().takeIf { Advanced.on && modelId != "mage" })).toTypedArray()).toTypedArray()))
         if (!prefs.contains("auto_save")) askSaveMode()
     }
 

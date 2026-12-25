@@ -28,6 +28,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
 import kotlin.concurrent.thread

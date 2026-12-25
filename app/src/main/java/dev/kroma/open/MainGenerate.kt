@@ -865,7 +865,7 @@ internal fun MainActivity.addShot(f: File, meta: String?) {
  */
 internal fun MainActivity.reloadPictures(last: String? = lastFile?.absolutePath, lastMetaText: String? = lastMeta) {
     // 统一储存：主页会话列表直接读历史图册（不再经过 Pictures 中转）
-    val files = History.all(this).sortedByDescending { it.lastModified() }
+    val files = History.all(this).sortedBy { it.lastModified() }
     shots.clear()
     files.takeLast(50).forEach { shots.add(it to History.meta(it).toString()) }
     val same = last?.let(::File)?.takeIf { it.isFile && it in files }

@@ -202,7 +202,9 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
     val allBtn = act3(tr(R.string.history_select_all)) {
         val files = if (privateMode) History.list(this, History.ALL, includePrivate = true, onlyPrivate = true)
                     else History.list(this, if (favOnly) History.FAV else History.ALL, modelFilter, loraFilter, apiOnly, category = catFilter, uncategorized = uncategorized, specific = modelSpecific)
-        if (sel.size == files.size) sel.clear() else { sel.clear(); sel.addAll(files) }
+        // 全选不选中收藏图片（收藏分类下例外：那里全是收藏，可全选做任何操作）
+        val selectable = if (favOnly || privateMode) files else files.filter { !History.fav(it) }
+        if (selectable.isNotEmpty() && sel.containsAll(selectable)) sel.clear() else { sel.clear(); sel.addAll(selectable) }
         fill()
     }
     val favBtn = act3(tr(R.string.history_fav)) { for (f in sel) History.setFav(f, true); selecting = false; sel.clear(); fill() }
@@ -244,9 +246,8 @@ internal fun MainActivity.historyDialog(privateMode: Boolean = false) {
     }
     // 多选删除跳过收藏的（单张预览的删除不受影响，任何地方仍可删收藏图）
     val delBtn = act3(tr(R.string.tr_delete_ok)) {
-        var skipped = 0
-        for (f in sel) if (History.fav(f)) skipped++ else History.delete(f)
-        if (skipped > 0) android.widget.Toast.makeText(this, tr(R.string.history_kept_favorites, skipped), android.widget.Toast.LENGTH_SHORT).show()
+        for (f in sel) History.delete(f)
+        History.invalidate()
         selecting = false; sel.clear(); fill()
     }
     // 多选分享：打成 ZIP 再分享（ColorOS 的 chooser 对 SEND_MULTIPLE 经常不弹）

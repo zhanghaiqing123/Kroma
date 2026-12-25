@@ -783,4 +783,5 @@
     <string name="resolution_sum">"Resolution sum"</string>
     <string name="prompt_ratio_recognition">"Follow the ratio in the prompt"</string>
     <string name="prompt_ratio_hint">"The ratio comes from the prompt: without one in the prompt, this does nothing."</string>
+    <string name="importing_streaming">"Downloading and converting as it comes…"</string>
 </resources>

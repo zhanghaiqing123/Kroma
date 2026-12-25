@@ -779,4 +779,5 @@
     <string name="resolution_sum">"分辨率和"</string>
     <string name="prompt_ratio_recognition">"按提示词里的比例出图"</string>
     <string name="prompt_ratio_hint">"比例取自提示词：提示词里没有比例时，这一项不生效。"</string>
+    <string name="importing_streaming">"边下载边转换…"</string>
 </resources>

@@ -401,8 +401,11 @@ internal fun MainActivity.modelJob(name: String, after: () -> Unit = {}, default
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     val t0 = System.currentTimeMillis()
     // 第 6 项：进度弹窗（进度条/块网格/停止），不再只靠主页的状态行
-    val bd = BusyDialog(this, tr(R.string.importing_model) + " · " + name, { stopRequested = true }, withGrid = true)
-    jobProgress = bd; bd.show(); bd.text(tr(R.string.importing_copying_the_file)); bd.indeterminate()
+    val streamedMode = streamed != null
+    val bd = BusyDialog(this, tr(R.string.importing_model) + " · " + name, { stopRequested = true; jobProgress?.text("正在停止…") }, withGrid = true)
+    jobProgress = bd; bd.show()
+    bd.text(if (streamedMode) tr(R.string.importing_streaming) else tr(R.string.importing_copying_the_file))
+    bd.indeterminate()
     thread {
         var ready = false; var askMerged = false
         val msg = try {
@@ -410,7 +413,7 @@ internal fun MainActivity.modelJob(name: String, after: () -> Unit = {}, default
                 val src = source(); if (stopRequested) throw InterruptedException()
                 status(tr(R.string.converting_s).format(name))
                 Custom.convert(applicationInfo.nativeLibraryDir, models.root, src, name, { stopRequested }, input) { d, n ->
-                    runOnUiThread { bar.visibility = View.GONE; grid.visibility = View.VISIBLE; grid.set(d, n) }
+                    runOnUiThread { bar.visibility = View.GONE; grid.visibility = View.VISIBLE; grid.set(d, n); jobProgress?.blocks(d, n); jobProgress?.text(tr(R.string.converting_s_block_d_of_d).format(name, d, n)) }
                     status(tr(R.string.converting_s_block_d_of_d).format(name, d, n)) }
             }
             defaults?.let { Custom.writeDefaults(File(Custom.root(models.root), name), it) }
@@ -424,7 +427,7 @@ internal fun MainActivity.modelJob(name: String, after: () -> Unit = {}, default
           catch (e: Throwable) { if (stopRequested) (DlCtl.takeNote()?.let { tr(it) } ?: tr(R.string.stopped_2)) else {
               Logs.add("model failed: ${e.message?.take(200)}"); tr(R.string.could_not_get_it_ready_s).format(e.message?.take(160) ?: "") } }
         runCatching { after() }
-        runOnUiThread { running = false; goBtn.text = tr(R.string.generate); bar.isIndeterminate = false; bar.progress = 0; bar.visibility = View.INVISIBLE; grid.visibility = View.GONE
+        runOnUiThread { jobProgress?.dismiss(); jobProgress = null; running = false; goBtn.text = tr(R.string.generate); bar.isIndeterminate = false; bar.progress = 0; bar.visibility = View.INVISIBLE; grid.visibility = View.GONE
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); route(); status(msg)
             // a fine-tune is picked in extended mode only: brought in with it off (from the LoRA window), it would sit there unseen
             fun askMode() { if (ready && !Advanced.on && !isFinishing && !isDestroyed) AlertDialog.Builder(this).setMessage(tr(R.string.ext_for_model, name))
@@ -464,7 +467,7 @@ internal fun MainActivity.downloadModel(h: LoraBrowse.Hit) {
     var blocks = ""; var line = ""
     fun say() = status(line + if (blocks.isEmpty()) "" else "  ·  $blocks")
     fun got(got: Long, total: Long) { val all = maxOf(total, h.sizeMb.toLong() shl 20)
-        runOnUiThread { bar.isIndeterminate = false; bar.max = (all shr 20).toInt(); bar.progress = (got shr 20).toInt() }
+        runOnUiThread { bar.isIndeterminate = false; bar.max = (all shr 20).toInt(); bar.progress = (got shr 20).toInt(); jobProgress?.determinate((all shr 20).toInt(), (got shr 20).toInt()); jobProgress?.text(tr(R.string.downloading_s_d_d_mb).format(h.file, got shr 20, all shr 20)) }
         line = tr(R.string.downloading_s_d_d_mb).format(h.file, got shr 20, all shr 20); say() }
     var ended = false
     fun ended(stopped: Boolean) { if (!ended) { ended = true; DlCtl.end(stopped); showDownloadRow() } }
@@ -472,8 +475,8 @@ internal fun MainActivity.downloadModel(h: LoraBrowse.Hit) {
         fmtF.writeText(fmt)
         val sm = StreamModel(tmp, work, { src, o -> Custom.streamCmd(applicationInfo.nativeLibraryDir, src, o, fmt) }, stop, { Logs.add(it) }) { d, n -> if (n > 0) {
             blocks = "$d / $n"
-            if (tmp.isFile) { runOnUiThread { bar.visibility = View.GONE; grid.visibility = View.VISIBLE; grid.set(d, n) }; status(tr(R.string.converting_s_block_d_of_d).format(name, d, n)) }
-            else say() } }
+            if (tmp.isFile) { runOnUiThread { bar.visibility = View.GONE; grid.visibility = View.VISIBLE; grid.set(d, n); jobProgress?.blocks(d, n); jobProgress?.text(tr(R.string.converting_s_block_d_of_d).format(name, d, n)) }; status(tr(R.string.converting_s_block_d_of_d).format(name, d, n)) }
+            else { runOnUiThread { jobProgress?.blocks(d, n); jobProgress?.text(tr(R.string.converting_s_block_d_of_d).format(name, d, n)) }; say() } } }
         try {
             val kind = sm.run({ gate, fresh -> LoraBrowse.download(h, tmp, stop, LoraBrowse.MODEL_MAX_MB, resume = true, gate = gate, fresh = fresh, progress = ::got) }) { off, len -> LoraBrowse.range(h, off, len) }
             Custom.adopt(models.root, work, name, kind); ended(false); sm.wipe(); fmtF.delete(); kind
@@ -547,7 +550,7 @@ private fun MainActivity.bundleI8Job(kind: String) {
         } catch (e: InterruptedException) { tr(R.string.stopped_2) }
           catch (e: Throwable) { if (stopRequested) tr(R.string.stopped_2) else {
               Logs.add("int8 copy failed: ${e.message?.take(200)}"); tr(R.string.could_not_get_it_ready_s).format(e.message?.take(160) ?: "") } }
-        runOnUiThread { running = false; goBtn.text = tr(R.string.generate); bar.isIndeterminate = false; bar.progress = 0; bar.visibility = View.INVISIBLE; grid.visibility = View.GONE
+        runOnUiThread { jobProgress?.dismiss(); jobProgress = null; running = false; goBtn.text = tr(R.string.generate); bar.isIndeterminate = false; bar.progress = 0; bar.visibility = View.INVISIBLE; grid.visibility = View.GONE
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); route(); status(msg) }
     }
 }

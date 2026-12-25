@@ -328,7 +328,7 @@ internal fun MainActivity.generate(jobs: List<Job>) {
             ApiServer.finish(made > 0, null)   // mod: 接口任务在这里收尾
             GenService.stop(this, if (made > 0) tr(if (prefs.getBoolean("auto_save", false)) R.string.picture_s_saved else R.string.picture_s_ready, made) else null)
             runOnUiThread { val then = afterRun; afterRun = null
-            if (made > 0 && !stopRequested) { status("图片已生成"); android.widget.Toast.makeText(this, "图片已生成", Toast.LENGTH_SHORT).show(); picDotOn(); then?.let { ticker.post { it() } } }
+            if (made > 0 && !stopRequested) { status("图片已生成"); android.widget.Toast.makeText(this, "图片已生成", Toast.LENGTH_SHORT).show(); then?.let { ticker.post { it() } } }
                 running = false; graphView?.let { if (it.active != "upscale") { it.active = null; it.progress = -1f; it.locked = false } }; goBtn.text = tr(R.string.generate); bar.visibility = View.INVISIBLE; lockTv.visibility = View.GONE; window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 buttons(); showMemory(); scout?.let { s -> scout = null; scoutDone(s) } }
         }
@@ -981,27 +981,6 @@ internal fun MainActivity.exportGallery(f: File, taken: Long = 0, follow: Boolea
 
 /** the picture on screen x2, or each of [files] (a run's pictures, each keeping its own settings text) */
 /** 收藏/取消收藏当前图：以历史孪生文件为准（与历史相册、单张预览同一份状态） */
-/** 图片跳转按钮的呼吸灯：绿色低频闪烁=有新图未查看；点击"图片"或"生成"后变灰熄灭 */
-internal fun MainActivity.picDotOn() {
-    val d = picDot ?: return
-    picDotAnim?.cancel()
-    runOnUiThread {
-        d.background = round(Color.rgb(0x22, 0xC5, 0x5E), px(5)); d.alpha = 1f; d.visibility = View.VISIBLE
-        picDotAnim = android.animation.ValueAnimator.ofFloat(1f, 0.15f).apply {
-            duration = 750; repeatMode = android.animation.ValueAnimator.REVERSE; repeatCount = android.animation.ValueAnimator.INFINITE
-            addUpdateListener { a -> d.alpha = a.animatedValue as Float }
-            start()
-        }
-    }
-}
-
-internal fun MainActivity.picDotOff() {
-    runOnUiThread {
-        picDotAnim?.cancel(); picDotAnim = null
-        picDot?.apply { background = round(Color.argb(0x66, 0x9A, 0x9C, 0xA6), px(5)); alpha = 1f }
-    }
-}
-
 internal fun MainActivity.favToggle() {
     val f = lastFile ?: return
     val t = historyTwinOf(f) ?: f

@@ -140,8 +140,6 @@ open class MainActivity : Activity() {
     internal lateinit var pager: LinearLayout; internal lateinit var pagerTv: TextView
     internal lateinit var saveBtn: TextView
     internal var favSeg: TextView? = null           // 图片操作组：收藏（随历史相册状态换字）
-    internal var picDot: View? = null               // 图片跳转按钮的呼吸灯（绿色=有新图未查看）
-    internal var picDotAnim: android.animation.ValueAnimator? = null
     internal var upAlwaysSeg: TextView? = null      // 图片操作组：常驻放大（开关态换字）
     internal lateinit var tempTv: TextView
     internal var graph: Graph.G? = null                 // the node graph on screen (extended mode), null on the plain screen
@@ -1106,7 +1104,6 @@ open class MainActivity : Activity() {
         val songBox = songPanel()
         reportTv = note(tr(R.string.report_this_picture), 12f).apply { visibility = View.GONE; paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG; setOnClickListener { reportPicture() } }
         goBtn = primary(tr(R.string.generate)) {
-            picDotOff()
             if (!running && graph != null) { runGraph(); return@primary }
             if (running) { scout?.quit = true; stopRequested = true
                 // at once: chosen (the default, and always outside the extended mode), or still preparing (no step yet: the text, the
@@ -1357,11 +1354,7 @@ open class MainActivity : Activity() {
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = px(18); rightMargin = px(18) })
             addView(LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(18), px(6), px(18), px(10)); goRow = this
                 addView(chatSmallBtn("提示词") { promptEtRef?.let { jumpTo(it) } }.apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, px(44), 1f).apply { marginEnd = px(6) })
-                addView(android.widget.FrameLayout(this@MainActivity).apply {
-                    addView(chatSmallBtn("图片") { picDotOff(); if (this@MainActivity::img.isInitialized) jumpTo(img) }.apply { gravity = Gravity.CENTER }, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                    picDot = android.view.View(this@MainActivity).apply { background = round(Color.rgb(0x22, 0xC5, 0x5E), px(5)); visibility = View.GONE }
-                    addView(picDot, android.widget.FrameLayout.LayoutParams(px(11), px(11), Gravity.END or Gravity.TOP).apply { marginEnd = px(5); topMargin = px(2) })
-                }, LinearLayout.LayoutParams(0, px(44), 1f).apply { marginEnd = px(6) })
+                addView(chatSmallBtn("图片") { if (this@MainActivity::img.isInitialized) jumpTo(img) }.apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, px(44), 1f).apply { marginEnd = px(6) })
                 addView(goBtn, LinearLayout.LayoutParams(0, px(44), 3f))
                 goBtn.minimumHeight = 0; goBtn.includeFontPadding = false; goBtn.setPadding(px(6), 0, px(6), 0) }) }
         if (nodeScreen) goRow = null; showDownloadRow()      // the new foot bar's rows as the download stands

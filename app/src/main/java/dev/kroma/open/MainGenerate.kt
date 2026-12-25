@@ -328,7 +328,7 @@ internal fun MainActivity.generate(jobs: List<Job>) {
             ApiServer.finish(made > 0, null)   // mod: 接口任务在这里收尾
             GenService.stop(this, if (made > 0) tr(if (prefs.getBoolean("auto_save", false)) R.string.picture_s_saved else R.string.picture_s_ready, made) else null)
             runOnUiThread { val then = afterRun; afterRun = null
-            if (made > 0 && !stopRequested) { status("图片已生成"); android.widget.Toast.makeText(this, "图片已生成", Toast.LENGTH_SHORT).show(); then?.let { ticker.post { it() } } }
+            if (made > 0 && !stopRequested) { val tt = (System.currentTimeMillis() - tRun) / 1000.0; status("图片已生成 · %.1fs".format(tt)); android.widget.Toast.makeText(this, "图片已生成 · %.1fs".format(tt), Toast.LENGTH_SHORT).show(); picDotOn(); then?.let { ticker.post { it() } } }
                 running = false; graphView?.let { if (it.active != "upscale") { it.active = null; it.progress = -1f; it.locked = false } }; goBtn.text = tr(R.string.generate); bar.visibility = View.INVISIBLE; lockTv.visibility = View.GONE; window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 buttons(); showMemory(); scout?.let { s -> scout = null; scoutDone(s) } }
         }
@@ -792,13 +792,13 @@ internal fun MainActivity.deliver(bmp0: Bitmap, prompt: String, name: String, me
         }.getOrNull()
         if (upBmp != null) {
             val tUp = System.currentTimeMillis()
+            val upBmp2 = upBmp  // capture for the closure
             val upMeta = runCatching {
                 org.json.JSONObject(meta).put("width", upBmp.width).put("height", upBmp.height)
-                    .put("upscaled_from_w", bmp.width).put("upscaled_from_h", bmp.height)
-                    .put("upscale_s", (System.currentTimeMillis() - tUp) / 1000.0 + 0.001).toString()
+                    .put("upscaled_from_w", bmp.width).put("upscaled_from_h", bmp.height).toString()
             }.getOrDefault(meta)
-            upMeta.let { it.put("upscale_s", (System.currentTimeMillis() - tUp) / 1000.0) }
             val upF = keep(upBmp, "kroma_x2_${System.currentTimeMillis() / 1000}", upMeta)
+            upMeta.put("upscale_s", (System.currentTimeMillis() - tUp) / 1000.0)
             f = promote(upF, upBmp, upMeta)
             runOnUiThread { img.setImageBitmap(upBmp); lastBitmap = upBmp; lastFile = f; lastMeta = upMeta; addShot(f, upMeta); if (!running) buttons() }
             return true

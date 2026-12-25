@@ -782,6 +782,8 @@ internal fun MainActivity.deliver(bmp0: Bitmap, prompt: String, name: String, me
     if (!always) f = promote(f, bmp, meta)
     // 常驻放大：同步做一次 2x，把结果当作本次的成品（历史、界面、端口都只看到放大图；原图不入历史——hex.40 保存点）
     if (always) {
+        // 常驻放大只保留放大图：原图中转份删掉（否则重启后 reloadPictures 会把它读回来，看起来"又冒出来了"）
+        runCatching { f.delete(); synchronized(pending) { pending.remove(f) } }
         status(tr(R.string.upscaling_2x))
         val upBmp = runCatching {
             Upscale.esrgan2x(bmp, File(models.root, "onnx/esr"), { stopRequested }) { d, n ->

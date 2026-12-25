@@ -791,10 +791,13 @@ internal fun MainActivity.deliver(bmp0: Bitmap, prompt: String, name: String, me
             }
         }.getOrNull()
         if (upBmp != null) {
+            val tUp = System.currentTimeMillis()
             val upMeta = runCatching {
                 org.json.JSONObject(meta).put("width", upBmp.width).put("height", upBmp.height)
-                    .put("upscaled_from_w", bmp.width).put("upscaled_from_h", bmp.height).toString()
+                    .put("upscaled_from_w", bmp.width).put("upscaled_from_h", bmp.height)
+                    .put("upscale_s", (System.currentTimeMillis() - tUp) / 1000.0 + 0.001).toString()
             }.getOrDefault(meta)
+            upMeta.let { it.put("upscale_s", (System.currentTimeMillis() - tUp) / 1000.0) }
             val upF = keep(upBmp, "kroma_x2_${System.currentTimeMillis() / 1000}", upMeta)
             f = promote(upF, upBmp, upMeta)
             runOnUiThread { img.setImageBitmap(upBmp); lastBitmap = upBmp; lastFile = f; lastMeta = upMeta; addShot(f, upMeta); if (!running) buttons() }

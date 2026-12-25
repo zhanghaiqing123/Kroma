@@ -558,7 +558,7 @@ internal fun historyInfo(m: JSONObject): String {
     out.add(if (m.optString("source") == "api") "来源：端口调用" else "来源：界面生成")
     m.optJSONObject("gen")?.let { g ->
         val sec = g.optDouble("seconds", -1.0)
-        if (sec >= 0) { val t = Math.round(sec * 10); val s1 = t / 10; out.add("耗时 " + (if (s1 >= 60) "${s1 / 60}:%02d.%d".format(s1 % 60, t % 10) else "$s1.${t % 10}s")) }
+        if (sec >= 0) { out.add("耗时 ${"%.1f".format(sec)}s") }
         val stage = ArrayList<String>()
         g.optDouble("text_encoder_s", -1.0).takeIf { it >= 0 }?.let { stage.add("编码 %.1fs".format(it)) }
         g.optInt("prompt_tokens", 0).takeIf { it > 0 }?.let { stage.add("${it} tokens") }

@@ -1356,13 +1356,14 @@ open class MainActivity : Activity() {
                 addView(downloadRow(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = px(8) }) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = px(18); rightMargin = px(18) })
             addView(LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(18), px(6), px(18), px(10)); goRow = this
-                addView(chatSmallBtn("提示词") { promptEtRef?.let { jumpTo(it) } }, LinearLayout.LayoutParams(0, px(44), 1f).apply { marginEnd = px(6) })
+                addView(chatSmallBtn("提示词") { promptEtRef?.let { jumpTo(it) } }.apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, px(44), 1f).apply { marginEnd = px(6) })
                 addView(android.widget.FrameLayout(this@MainActivity).apply {
-                    addView(chatSmallBtn("图片") { picDotOff(); if (this@MainActivity::img.isInitialized) jumpTo(img) }, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                    addView(chatSmallBtn("图片") { picDotOff(); if (this@MainActivity::img.isInitialized) jumpTo(img) }.apply { gravity = Gravity.CENTER }, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                     picDot = android.view.View(this@MainActivity).apply { background = round(Color.rgb(0x22, 0xC5, 0x5E), px(5)); visibility = View.GONE }
                     addView(picDot, android.widget.FrameLayout.LayoutParams(px(11), px(11), Gravity.END or Gravity.TOP).apply { marginEnd = px(5); topMargin = px(2) })
                 }, LinearLayout.LayoutParams(0, px(44), 1f).apply { marginEnd = px(6) })
-                addView(goBtn, LinearLayout.LayoutParams(0, px(44), 3f)) }) }
+                addView(goBtn, LinearLayout.LayoutParams(0, px(44), 3f))
+                goBtn.minimumHeight = 0; goBtn.includeFontPadding = false; goBtn.setPadding(px(6), 0, px(6), 0) }) }
         if (nodeScreen) goRow = null; showDownloadRow()      // the new foot bar's rows as the download stands
         nextKind = "main"; show(column(*listOfNotNull(
             line(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL

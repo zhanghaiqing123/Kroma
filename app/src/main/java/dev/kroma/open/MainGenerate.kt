@@ -986,7 +986,7 @@ internal fun MainActivity.picDotOn() {
     val d = picDot ?: return
     picDotAnim?.cancel()
     runOnUiThread {
-        d.background = round(Color.rgb(0x22, 0xC5, 0x5E), px(5)); d.alpha = 1f
+        d.background = round(Color.rgb(0x22, 0xC5, 0x5E), px(5)); d.alpha = 1f; d.visibility = View.VISIBLE
         picDotAnim = android.animation.ValueAnimator.ofFloat(1f, 0.15f).apply {
             duration = 750; repeatMode = android.animation.ValueAnimator.REVERSE; repeatCount = android.animation.ValueAnimator.INFINITE
             addUpdateListener { a -> d.alpha = a.animatedValue as Float }

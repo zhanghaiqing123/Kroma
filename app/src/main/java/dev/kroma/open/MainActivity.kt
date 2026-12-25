@@ -140,6 +140,8 @@ open class MainActivity : Activity() {
     internal lateinit var pager: LinearLayout; internal lateinit var pagerTv: TextView
     internal lateinit var saveBtn: TextView
     internal var favSeg: TextView? = null           // 图片操作组：收藏（随历史相册状态换字）
+    internal var picDot: View? = null               // 图片跳转按钮的呼吸灯
+    internal var picDotAnim: android.animation.ValueAnimator? = null
     internal var upAlwaysSeg: TextView? = null      // 图片操作组：常驻放大（开关态换字）
     internal lateinit var tempTv: TextView
     internal var graph: Graph.G? = null                 // the node graph on screen (extended mode), null on the plain screen
@@ -1104,6 +1106,7 @@ open class MainActivity : Activity() {
         val songBox = songPanel()
         reportTv = note(tr(R.string.report_this_picture), 12f).apply { visibility = View.GONE; paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG; setOnClickListener { reportPicture() } }
         goBtn = primary(tr(R.string.generate)) {
+            picDotOff()
             if (!running && graph != null) { runGraph(); return@primary }
             if (running) { scout?.quit = true; stopRequested = true
                 // at once: chosen (the default, and always outside the extended mode), or still preparing (no step yet: the text, the

@@ -1408,7 +1408,7 @@ open class MainActivity : Activity() {
             }, lyricsBox, translationCard(), negBox).toTypedArray()),
             card(*listOfNotNull(stepsTv, stepsSb, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, sumRow, sumSb, ratioSw, loraBtn!!, line(field(seedEt), seedBtn), keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!, yueLenBtn!!).toTypedArray()),
             card(foldBox("ext", "拓展", column(*listOfNotNull(startModeRow!!, imgStartBtn, startThumbs, refBoxV!!, countRow, scoutBtn, fromPicture).toTypedArray())) { if (imgStart().isFile) "已选起始图" else "" }))),
-            *(if (nodeScreen) listOfNotNull(extendedDrawer()) else listOfNotNull(memTv, songBox, grid, albumRow, img, lockTv, *picRows, extendedDrawer().takeIf { Advanced.on && modelId != "mage" }))).toTypedArray()))
+            *(if (nodeScreen) arrayOf(extendedDrawer()) else if (prefs.getBoolean("pic_dock", true)) arrayOf(memTv, songBox, grid, albumRow, img, lockTv, extendedDrawer().takeIf { Advanced.on && modelId != "mage" }).filterNotNull().toTypedArray() else (arrayOf(memTv, songBox, grid, albumRow, img, lockTv) + picRows + arrayOf(extendedDrawer().takeIf { Advanced.on && modelId != "mage" })).filterNotNull().toTypedArray()))
         if (!prefs.contains("auto_save")) askSaveMode()
     }
 

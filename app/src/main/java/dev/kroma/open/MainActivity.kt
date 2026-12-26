@@ -140,8 +140,8 @@ open class MainActivity : Activity() {
     internal lateinit var pager: LinearLayout; internal lateinit var pagerTv: TextView
     internal lateinit var saveBtn: TextView
     internal var favSeg: TextView? = null           // 图片操作组：收藏（随历史相册状态换字）
-    internal var picDock: android.widget.FrameLayout? = null   // 图片操作区固定高度容器（宽高比变化不再顶动按钮）
-    internal var picDockH = 0                                  // 锁定的高度值（首次测量后固定）
+    internal var picDockBox: android.widget.FrameLayout? = null   // 屏幕底部固定区：图片操作三行（不被图片顶动、不随滚动）
+    internal var picDockContent: android.widget.LinearLayout? = null
     internal var picDot: View? = null               // 图片跳转按钮的呼吸灯
     internal var picDotAnim: android.animation.ValueAnimator? = null
     internal var upAlwaysSeg: TextView? = null      // 图片操作组：常驻放大（开关态换字）
@@ -597,8 +597,10 @@ open class MainActivity : Activity() {
         val kind = nextKind; nextKind = ""
         val sv = rootScroll ?: RootScrollView(this).apply { fitsSystemWindows = true; setBackgroundColor(BG) }.also { rootScroll = it
             val box = android.widget.FrameLayout(this).apply { setBackgroundColor(BG) }; dockBox = box
+            picDockBox = android.widget.FrameLayout(this).apply { setBackgroundColor(BG) }
             setContentView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(BG)
                 addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+                addView(picDockBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 setOnApplyWindowInsetsListener { v, ins ->
                     val up = ins.isVisible(android.view.WindowInsets.Type.ime())
@@ -607,6 +609,7 @@ open class MainActivity : Activity() {
                     v.onApplyWindowInsets(ins) } }) }
         val y = if (kind.isNotEmpty() && kind == shownKind) sv.scrollY else 0; shownKind = kind
         sv.removeAllViews(); sv.addView(content)
+        picDockBox?.let { b -> b.removeAllViews(); if (kind == "main") picDockContent?.let { c -> (c.parent as? ViewGroup)?.removeView(c); b.addView(c) } }
         val d = dock; dock = null
         dockBox?.let { b -> b.removeAllViews(); if (d != null) { (d.parent as? ViewGroup)?.removeView(d); b.addView(d) } }
         dockShow()
@@ -1398,11 +1401,12 @@ open class MainActivity : Activity() {
             }, lyricsBox, translationCard(), negBox).toTypedArray()),
             card(*listOfNotNull(stepsTv, stepsSb, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, sumRow, sumSb, ratioSw, loraBtn!!, line(field(seedEt), seedBtn), keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!, yueLenBtn!!).toTypedArray()),
             card(foldBox("ext", "拓展", column(*listOfNotNull(startModeRow!!, imgStartBtn, startThumbs, refBoxV!!, countRow, scoutBtn, fromPicture).toTypedArray())) { if (imgStart().isFile) "已选起始图" else "" }))),
-            *(if (nodeScreen) listOfNotNull(extendedDrawer()) else listOfNotNull(memTv, songBox, grid, albumRow, img, lockTv,
-                android.widget.FrameLayout(this).apply { picDock = this
-                    addView(android.widget.LinearLayout(this@MainActivity).apply { orientation = android.widget.LinearLayout.VERTICAL
-                        addView(askTv); addView(reportTv); addView(pager); addView(saveRow); addView(upRow) }) },
-                extendedDrawer().takeIf { Advanced.on && modelId != "mage" })).toTypedArray()).toTypedArray()))
+            *(if (nodeScreen) listOfNotNull(extendedDrawer()) else listOfNotNull(memTv, songBox, grid, albumRow, img, lockTv, askTv, reportTv!!, extendedDrawer().takeIf { Advanced.on && modelId != "mage" })).toTypedArray()).toTypedArray()))
+        // 图片操作三行：固定屏幕底部（不在滚动内容里）——删除/翻页导致宽高比变化时按钮纹丝不动
+        picDockContent = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(px(18), px(4), px(18), px(10))
+            val rows: Array<out android.view.View> = arrayOf(askTv, reportTv!!, pager, saveRow, upRow)
+            rows.forEachIndexed { i, v -> addView(v, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (i < rows.size - 1) bottomMargin = px(10) }) } }
         if (!prefs.contains("auto_save")) askSaveMode()
     }
 

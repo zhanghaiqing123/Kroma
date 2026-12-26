@@ -837,15 +837,8 @@ internal fun MainActivity.keep(bmp: Bitmap, name: String, meta: String?): File {
 }
 
 /** Save / Share / Upscale follow what there is: a picture on screen, and pictures not in the gallery yet. */
-/** 图片操作区高度锁定：首次测量后固定，宽高比变化不再顶动按钮（手动滑动屏幕不受影响） */
-internal fun MainActivity.lockDock() {
-    val box = picDock ?: return
-    if (picDockH <= 0) { box.post { if (box.height > 0 && picDockH <= 0) { picDockH = box.height; box.minimumHeight = picDockH } } }
-}
-
 internal fun MainActivity.buttons() {
     if (!saveBtnReady) return
-    lockDock()
     val n = synchronized(pending) { pending.size }
     extraBtns.forEach { it.isEnabled = lastFile != null && !running }
     favSeg?.text = if (lastFile?.let { f -> History.fav(historyTwinOf(f) ?: f) } == true) "已收藏" else tr(R.string.history_fav)

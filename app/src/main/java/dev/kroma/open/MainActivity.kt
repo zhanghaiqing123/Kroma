@@ -143,6 +143,7 @@ open class MainActivity : Activity() {
     internal var picDockBox: android.widget.FrameLayout? = null   // 屏幕底部固定区：图片操作三行（不被图片顶动、不随滚动）
     internal var picDockContent: android.widget.LinearLayout? = null
     internal var picDockFold: android.widget.TextView? = null     // 沉底按钮区折叠头（翻译卡形式）
+    internal var dockPagerTvD: android.widget.TextView? = null    // 沉底分页文字（独立于传统 pagerTv）
     internal var picDockOpen = true                                // 折叠状态
     internal var picDot: View? = null               // 图片跳转按钮的呼吸灯
     internal var picDotAnim: android.animation.ValueAnimator? = null
@@ -1422,8 +1423,9 @@ open class MainActivity : Activity() {
             pagerRow.addView(dockPage("‹ 上一张") { showShot(shotAt - 1) })
             pagerRow.addView(android.view.View(this).apply { setBackgroundColor(HAIR) }, android.widget.LinearLayout.LayoutParams(px(1), px(dockH)))
             pagerRow.addView(dockPage("下一张 ›") { showShot(shotAt + 1) })
-            pagerRow.addView(pagerTv, android.widget.LinearLayout.LayoutParams(0, px(dockH), 1.2f))
-            pagerTv.textSize = 11f; pagerTv.gravity = Gravity.CENTER
+            val dockPagerTv = android.widget.TextView(this).apply { textSize = 11f; setTextColor(MUTED); gravity = Gravity.CENTER; setSingleLine() }
+            dockPagerTvD = dockPagerTv
+            pagerRow.addView(dockPagerTv, android.widget.LinearLayout.LayoutParams(0, px(dockH), 1.2f))
             // 折叠头（翻译模块形式：文字+箭头，样式=可用内存行）
             picDockFold = android.widget.TextView(this).apply {
                 text = "▸ 图片操作"; textSize = 12f; setTextColor(MUTED)

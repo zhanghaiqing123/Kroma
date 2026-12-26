@@ -850,6 +850,7 @@ internal fun MainActivity.buttons() {
     // no picture and nothing running: the picture and its rows go (a run shows its previews there, so they come back with it)
     if (!song) { val v = if (lastFile != null || running) View.VISIBLE else View.GONE; resultRows.forEach { it.visibility = v }; img.visibility = v }
     if (pagerReady) { pager.visibility = if (shots.size > 1 && !song) View.VISIBLE else View.GONE; pagerTv.text = "${shotAt + 1} / ${shots.size}" }
+    dockPagerTvD?.let { it.text = "${shotAt + 1} / ${shots.size}"; it.visibility = if (shots.size > 1 && !song) View.VISIBLE else View.GONE }
     catPick?.invoke()
 }
 

@@ -1011,10 +1011,10 @@ object LoraImport {
                 val fa = File(d, "$n.A.f16"); val fb = File(d, "$n.B.f16")
                 if (!fa.isFile || !fb.isFile) continue
                 val r = (fa.length() / 2 / inD).toInt()
-                if (r < 1 || fa.length() != r.toLong() * inD * 2 || fb.length() % (r * 2L) != 0L) continue
+                if (r < 1 || fa.length() != r.toLong() * inD * 2 || fb.length() % (r * 2L) != 0L) { Logs.add("  merge: $n rank/shape not parseable, left to the engine's exact bake"); continue }
                 val o = (fb.length() / 2 / r).toInt()
-                if (outD == 0) outD = o else if (o != outD) continue
-                if (total + r > cap) continue                          // no room left: this one is left out of this matrix
+                if (outD == 0) outD = o else if (o != outD) { Logs.add("  merge: $n out-dim $o != $outD, left to the engine's exact bake"); continue }
+                if (total + r > cap) { Logs.add("  merge: $n rank $r over the $cap cap (total $total), left to the engine's exact bake"); continue }
                 parts.add(Triple(readF16(fa), readF16(fb), s)); total += r
             }
             if (parts.isEmpty() || outD == 0 || total == 0) continue

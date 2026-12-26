@@ -43,9 +43,24 @@ class Adaln(private val dir: File, private val lora: File? = null, private val s
         val b = map.duplicate(); b.position((o.getLong("offset") / 2).toInt())
         return FloatArray(c) { HALF[b.get().toInt() and 0xFFFF] }
     }
+    /** fp16 张量的流式视图：不物化 f32 副本，按需从 mmap 解码（峰值内存减半——bake 后的大张量不再挤爆 Java 堆） */
+    private inner class Half(val o: org.json.JSONObject) {
+        val rows: Int = o.getJSONArray("shape").getInt(0)
+        val cols: Int = if (o.getJSONArray("shape").length() > 1) o.getJSONArray("shape").getInt(1) else 1
+        private val buf: java.nio.ShortBuffer = map.duplicate().apply { position((o.getLong("offset") / 2).toInt()) }
+        val size: Int get() = rows * cols
+        fun get(i: Int): Float = HALF[buf.get(i).toInt() and 0xFFFF]
+        fun f32(): FloatArray = FloatArray(size) { get(it) }
+    }
+    private fun half(n: String): Half = Half(ts.getJSONObject(n))
     private fun rows(n: String) = ts.getJSONObject(n).getJSONArray("shape").getInt(0)
 
     /** y = W x (+ bias) (+ g B (A x)); W is [out, in] row-major. */
+    private fun linearH(w: Half, out: Int, x: FloatArray, bias: FloatArray?): FloatArray {
+        val n = x.size; val y = FloatArray(out)
+        for (o in 0 until out) { var a = 0f; val r = o * n; for (i in 0 until n) a += w.get(r + i) * x[i]; y[o] = a + (bias?.get(o) ?: 0f) }
+        return y
+    }
     private fun linear(w: FloatArray, out: Int, x: FloatArray, bias: FloatArray?, ab: Pair<FloatArray, FloatArray>?): FloatArray {
         val n = x.size; val y = FloatArray(out)
         for (o in 0 until out) { var a = 0f; val r = o * n; for (i in 0 until n) a += w[r + i] * x[i]; y[o] = a + (bias?.get(o) ?: 0f) }
@@ -73,13 +88,13 @@ class Adaln(private val dir: File, private val lora: File? = null, private val s
      */
     fun compute(timesteps: FloatArray, threads: Int = 4): List<Map<String, FloatArray>> {
         val half = d / 2; val n = timesteps.size
-        val t1 = tensor("t.linear_1.weight"); val t2 = tensor("t.linear_2.weight")
+        val t1 = half("t.linear_1.weight"); val t2 = half("t.linear_2.weight")   // 流式：不物化 f32（最大两项，bake 后是大头）
         val b1 = if (has("t.linear_1.bias")) tensor("t.linear_1.bias") else null; val b2 = if (has("t.linear_2.bias")) tensor("t.linear_2.bias") else null
         val wn = tensor("t.norm.weight")
         val alora = ArrayList<FloatArray>(); val xs = ArrayList<FloatArray>()
         for (t in timesteps) {
             val s = FloatArray(d); for (k in 0 until half) { val a = t * exp(-ln(10000.0) * k / half); s[k] = cos(a).toFloat(); s[half + k] = sin(a).toFloat() }
-            alora.add(linear(t2, rows("t.linear_2.weight"), silu(linear(t1, rows("t.linear_1.weight"), s, b1, null)), b2, null))
+            alora.add(linearH(t2, rows("t.linear_2.weight"), silu(linearH(t1, rows("t.linear_1.weight"), s, b1)), b2))
             var m = 0.0; for (v in s) m += v * v; val r = (1.0 / sqrt(m / d + 1e-6)).toFloat()
             xs.add(silu(FloatArray(d) { s[it] * r * wn[it] }))
         }

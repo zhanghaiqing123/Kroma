@@ -176,7 +176,17 @@ object Logs {
         file = File(ctx.cacheDir, "kroma.log")
         // an exception nothing caught (a thread of the app's own, a callback) is written down before the app goes
         val prev = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { t, e -> add("CRASH in ${t.name}: ${e.stackTraceToString().take(4000)}"); prev?.uncaughtException(t, e) }
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            val trace = e.stackTraceToString().take(4000)
+            add("CRASH in ${t.name}: $trace")
+            runCatching {   // 公共副本：Download/metheus_crash.txt（桥可直接读，应用起不来时也能拿到栈）
+                val cv = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, "metheus_crash.txt")
+                    put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain") }
+                ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)?.let { u ->
+                    ctx.contentResolver.openOutputStream(u)?.use { o ->
+                        o.write("time=${fmt.format(java.util.Date())}\nthread=${t.name}\n$trace".toByteArray()) } } }
+            prev?.uncaughtException(t, e) }
     }
 
     @Synchronized fun add(line: String) {

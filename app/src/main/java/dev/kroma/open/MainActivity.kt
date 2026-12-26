@@ -468,19 +468,6 @@ open class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val t0 = android.os.SystemClock.uptimeMillis()   // 启动耗时：各阶段写进日志，设置里可查看/发送
-        // 崩溃自录：任何未捕获异常把栈写进 Download/metheus_crash.txt（桥可直接读），再交给系统默认处理
-        val prev = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            runCatching {
-                val cv = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, "metheus_crash.txt")
-                    put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain") }
-                contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)?.let { u ->
-                    contentResolver.openOutputStream(u)?.use { o ->
-                        o.write((Logs.all() + "\n==== crash ====\n" + android.util.Log.getStackTraceString(e)).toByteArray()) } }
-            }
-            prev?.uncaughtException(t, e)
-        }
         // the light look: its platform theme (the dialogs, the window behind the first frame) before anything is drawn
         Look.load(this); setTheme(Look.style)
         super.onCreate(savedInstanceState)

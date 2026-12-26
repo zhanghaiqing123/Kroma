@@ -142,6 +142,8 @@ open class MainActivity : Activity() {
     internal var favSeg: TextView? = null           // 图片操作组：收藏（随历史相册状态换字）
     internal var picDockBox: android.widget.FrameLayout? = null   // 屏幕底部固定区：图片操作三行（不被图片顶动、不随滚动）
     internal var picDockContent: android.widget.LinearLayout? = null
+    internal var picDockFold: android.widget.TextView? = null     // 沉底按钮区折叠头（翻译卡形式）
+    internal var picDockOpen = true                                // 折叠状态
     internal var picDot: View? = null               // 图片跳转按钮的呼吸灯
     internal var picDotAnim: android.animation.ValueAnimator? = null
     internal var upAlwaysSeg: TextView? = null      // 图片操作组：常驻放大（开关态换字）
@@ -1366,12 +1368,79 @@ open class MainActivity : Activity() {
                 addView(goBtn, LinearLayout.LayoutParams(0, px(44), 3f))
                 goBtn.minimumHeight = 0; goBtn.includeFontPadding = false; goBtn.setPadding(px(6), 0, px(6), 0) }) }
         if (nodeScreen) goRow = null; showDownloadRow()      // the new foot bar's rows as the download stands
-        // 图片操作三行：沉底（固定屏幕底部）或传统（跟在图片后面的内容流里）——由设置 pic_dock 决定
+        // 图片操作三行：沉底（固定屏幕底部，紧凑版）或传统（跟在图片后面的内容流里）——由设置 pic_dock 决定
         val docked = prefs.getBoolean("pic_dock", true)
-        if (docked) picDockContent = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(px(18), px(4), px(18), px(10))
-            val rows: Array<out android.view.View> = arrayOf(askTv, reportTv!!, pager, saveRow, upRow)
-            rows.forEachIndexed { i, v -> addView(v, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (i < rows.size - 1) bottomMargin = px(10) }) } }
+        if (docked) {
+            // 沉底专属：独立按钮组（高度 27px≈40*2/3，字体 11f）、分类下拉并入放大行、上下间距 3px
+            val dockH = 27
+            val (saveDock, saveDockBtns) = chatSeg(listOf(tr(R.string.save), tr(R.string.history_fav), tr(R.string.share), tr(R.string.tr_delete_ok)), listOf(1f, 1f, 1f, 1f), dockH)
+            saveDockBtns.forEach { it.textSize = 11f }
+            saveDockBtns[0].setOnClickListener { saveShown() }
+            favSeg = saveDockBtns[1]; saveDockBtns[1].setOnClickListener { favToggle() }
+            saveDockBtns[2].setOnClickListener { shareLast() }
+            saveDockBtns[3].setOnClickListener { delShown() }
+            val (upDock, upDockBtns) = chatSeg(listOf("分类", tr(R.string.upscale_2), tr(R.string.upscale_always), tr(R.string.use_as_start)), listOf(0.8f, 1f, 1.15f, 1.15f), dockH)
+            upDockBtns.forEach { it.textSize = 11f }
+            // 分类：向上弹出的下拉（PopupWindow showAsDropDown 改为 anchor 上方）
+            upDockBtns[0].setOnClickListener {
+                val names = listOf("未分类", "写实", "动漫", "3D", "NSFW")
+                val vals = listOf(AlbumClassify.NONE, AlbumClassify.PHOTO, AlbumClassify.ANIME, AlbumClassify.THREE_D, AlbumClassify.NSFW)
+                val cur = lastFile?.let { f -> AlbumClassify.category(historyTwinOf(f) ?: f) } ?: ""
+                var pop: android.widget.PopupWindow? = null
+                val list = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(px(6), px(6), px(6), px(6)) }
+                names.forEachIndexed { i, n ->
+                    list.addView(android.widget.TextView(this).apply {
+                        text = n; textSize = 13f; setTextColor(if (vals[i] == cur) ACCENT else INK); setPadding(px(14), px(11), px(14), px(11))
+                        setOnClickListener { pop?.dismiss(); lastFile?.let { f -> val t = historyTwinOf(f) ?: f
+                            AlbumClassify.setCategory(t, vals[i]); History.invalidate()
+                            status(if (vals[i].isEmpty()) "已移至未分类" else "已归入「${AlbumClassify.label(vals[i])}」") } } })
+                }
+                pop = android.widget.PopupWindow(list, upDockBtns[0].width * 2, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
+                    setBackgroundDrawable(round(CARD, 16).apply { setStroke(px(1), FIELD) }); elevation = px(8).toFloat()
+                }
+                // 向上弹出：anchor 上方
+                upDockBtns[0].post { val loc = IntArray(2); upDockBtns[0].getLocationOnScreen(loc)
+                    pop?.showAtLocation(upDockBtns[0], android.view.Gravity.NO_GRAVITY, loc[0], loc[1] - pop!!.contentView.measuredHeight - px(6)) }
+            }
+            upDockBtns[1].setOnClickListener { upscale() }
+            upDockBtns[2].setOnClickListener {
+                val v = !prefs.getBoolean("upscale_always", false)
+                prefs.edit().putBoolean("upscale_always", v).apply()
+                upDockBtns[2].text = if (v) tr(R.string.upscale_always_on) else tr(R.string.upscale_always)
+            }
+            upDockBtns[2].text = if (prefs.getBoolean("upscale_always", false)) tr(R.string.upscale_always_on) else tr(R.string.upscale_always)
+            upDockBtns[3].setOnClickListener {
+                val f = lastFile ?: return@setOnClickListener
+                if (runCatching { f.copyTo(imgStart(), overwrite = true); File(cacheDir, "img_ref2.img").delete(); File(cacheDir, "img_ref3.img").delete(); imgMask().delete() }.isSuccess) {
+                    loraLabel(); status(if (editMode()) tr(R.string.this_picture_is_the_reference_now) else tr(R.string.this_picture_is_the_start_image)) }
+            }
+            // 上一张/下一张：高度与按钮组一致（pager 原有按钮重设高度）
+            val pagerRow = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            fun dockPage(label: String, on: () -> Unit) = button(label, on).apply {
+                minHeight = 0; minimumHeight = 0; textSize = 11f; setPadding(px(10), 0, px(10), 0); gravity = Gravity.CENTER
+                layoutParams = android.widget.LinearLayout.LayoutParams(0, px(dockH), 1f) }
+            pagerRow.addView(dockPage("‹ 上一张") { showShot(shotAt - 1) })
+            pagerRow.addView(android.view.View(this).apply { setBackgroundColor(HAIR) }, android.widget.LinearLayout.LayoutParams(px(1), px(dockH)))
+            pagerRow.addView(dockPage("下一张 ›") { showShot(shotAt + 1) })
+            pagerRow.addView(pagerTv, android.widget.LinearLayout.LayoutParams(0, px(dockH), 1.2f))
+            pagerTv.textSize = 11f; pagerTv.gravity = Gravity.CENTER
+            // 折叠头（翻译模块形式：文字+箭头，样式=可用内存行）
+            picDockFold = android.widget.TextView(this).apply {
+                text = "▸ 图片操作"; textSize = 12f; setTextColor(MUTED)
+                setOnClickListener { picDockOpen = !picDockOpen; prefs.edit().putBoolean("pic_dock_fold", picDockOpen).apply()
+                    text = if (picDockOpen) "▾ 图片操作" else "▸ 图片操作"
+                    listOf(saveDock, pagerRow, upDock).forEach { it.visibility = if (picDockOpen) View.VISIBLE else View.GONE } }
+            }
+            picDockOpen = prefs.getBoolean("pic_dock_fold", true)
+            picDockFold?.text = if (picDockOpen) "▾ 图片操作" else "▸ 图片操作"
+            picDockContent = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL
+                setPadding(px(18), px(2), px(18), px(4))
+                addView(picDockFold)
+                addView(saveDock, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(3) })
+                addView(pagerRow, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(3) })
+                addView(upDock, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(3) })
+                listOf(saveDock, pagerRow, upDock).forEach { it.visibility = if (picDockOpen) View.VISIBLE else View.GONE } }
+        }
         val picRows: Array<out android.view.View> = if (docked) arrayOf() else arrayOf(askTv, reportTv!!, pager, saveRow, upRow)
         val tailRows: Array<out android.view.View> = if (nodeScreen) arrayOf(extendedDrawer())
             else (listOfNotNull(memTv, songBox, grid, albumRow, img, lockTv) + picRows.toList() + listOfNotNull(extendedDrawer().takeIf { Advanced.on && modelId != "mage" })).toTypedArray()

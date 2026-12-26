@@ -144,6 +144,7 @@ open class MainActivity : Activity() {
     internal var picDockContent: android.widget.LinearLayout? = null
     internal var picDockFold: android.widget.TextView? = null     // 沉底按钮区折叠头（翻译卡形式）
     internal var dockPagerTvD: android.widget.TextView? = null    // 沉底分页文字（独立于传统 pagerTv）
+    internal var dockCatBtn: android.widget.TextView? = null      // 沉底分类按钮（显示当前分类名）
     internal var picDockOpen = true                                // 折叠状态
     internal var picDot: View? = null               // 图片跳转按钮的呼吸灯
     internal var picDotAnim: android.animation.ValueAnimator? = null
@@ -1190,7 +1191,7 @@ open class MainActivity : Activity() {
             override fun onTouch(v: View, e: android.view.MotionEvent): Boolean {
                 when (e.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN -> x0 = e.x
-                    android.view.MotionEvent.ACTION_UP -> { val dx = e.x - x0; if (Math.abs(dx) > px(60)) showShot(shotAt + if (dx < 0) 1 else -1) else v.performClick() }
+                    android.view.MotionEvent.ACTION_UP -> { val dx = e.x - x0; if (Math.abs(dx) > px(36)) showShot(shotAt + if (dx < 0) 1 else -1) else v.performClick() }
                 }
                 return true
             }
@@ -1308,7 +1309,8 @@ open class MainActivity : Activity() {
                 status(if (catVals[i].isEmpty()) "已移至未分类" else "已归入「${AlbumClassify.label(catVals[i])}」") } }
         catPick = { val t = lastFile?.let { historyTwinOf(it) ?: it }
             val c = t?.let { AlbumClassify.category(it) } ?: ""
-            catSet(catVals.indexOf(c).coerceAtLeast(0)); catDd.isEnabled = lastFile != null && !running; catDd.alpha = if (catDd.isEnabled) 1f else 0.5f }
+            catSet(catVals.indexOf(c).coerceAtLeast(0)); catDd.isEnabled = lastFile != null && !running; catDd.alpha = if (catDd.isEnabled) 1f else 0.5f
+            dockCatBtn?.text = if (c.isNotEmpty()) AlbumClassify.label(c) else "未分类" }
         val albumRow = catDd
         // with no picture on screen (none made yet, or the last one deleted) these are hidden: an empty picture and greyed rows were left
         resultRows = listOf(albumRow, saveRow, upRow)
@@ -1380,7 +1382,11 @@ open class MainActivity : Activity() {
             favSeg = saveDockBtns[1]; saveDockBtns[1].setOnClickListener { favToggle() }
             saveDockBtns[2].setOnClickListener { shareLast() }
             saveDockBtns[3].setOnClickListener { delShown() }
-            val (upDock, upDockBtns) = chatSeg(listOf("分类", tr(R.string.upscale_2), tr(R.string.upscale_always), tr(R.string.use_as_start)), listOf(0.8f, 1f, 1.15f, 1.15f), dockH)
+            val (upDock, upDockBtns) = chatSeg(listOf("未分类", tr(R.string.upscale_2), tr(R.string.upscale_always), tr(R.string.use_as_start)), listOf(0.9f, 1f, 1.15f, 1.15f), dockH)
+            dockCatBtn = upDockBtns[0]
+            fun syncDockCat() { val t = lastFile?.let { historyTwinOf(it) ?: it }
+                dockCatBtn?.text = if (t != null && AlbumClassify.category(t).isNotEmpty()) AlbumClassify.label(AlbumClassify.category(t)) else "未分类" }
+            syncDockCat()
             upDockBtns.forEach { it.textSize = 11f }
             // 分类：向上弹出的下拉（PopupWindow showAsDropDown 改为 anchor 上方）
             upDockBtns[0].setOnClickListener {
@@ -1420,12 +1426,11 @@ open class MainActivity : Activity() {
             fun dockPage(label: String, on: () -> Unit) = button(label, on).apply {
                 minHeight = 0; minimumHeight = 0; textSize = 11f; setPadding(px(10), 0, px(10), 0); gravity = Gravity.CENTER
                 layoutParams = android.widget.LinearLayout.LayoutParams(0, px(dockH), 1f) }
-            pagerRow.addView(dockPage("‹ 上一张") { showShot(shotAt - 1) })
-            pagerRow.addView(android.view.View(this).apply { setBackgroundColor(HAIR) }, android.widget.LinearLayout.LayoutParams(px(1), px(dockH)))
-            pagerRow.addView(dockPage("下一张 ›") { showShot(shotAt + 1) })
             val dockPagerTv = android.widget.TextView(this).apply { textSize = 11f; setTextColor(MUTED); gravity = Gravity.CENTER; setSingleLine() }
             dockPagerTvD = dockPagerTv
+            pagerRow.addView(dockPage("‹ 上一张") { showShot(shotAt - 1); picDockCenter() })
             pagerRow.addView(dockPagerTv, android.widget.LinearLayout.LayoutParams(0, px(dockH), 1.2f))
+            pagerRow.addView(dockPage("下一张 ›") { showShot(shotAt + 1); picDockCenter() })
             // 折叠头（翻译模块形式：文字+箭头，样式=可用内存行）
             picDockFold = android.widget.TextView(this).apply {
                 text = "▸ 图片操作"; textSize = 12f; setTextColor(MUTED)
@@ -1438,8 +1443,8 @@ open class MainActivity : Activity() {
             picDockContent = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL
                 setPadding(px(18), px(2), px(18), px(4))
                 addView(picDockFold)
-                addView(saveDock, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(3) })
                 addView(pagerRow, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(3) })
+                addView(saveDock, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(3) })
                 addView(upDock, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(3) })
                 listOf(saveDock, pagerRow, upDock).forEach { it.visibility = if (picDockOpen) View.VISIBLE else View.GONE } }
         }

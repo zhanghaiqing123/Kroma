@@ -771,10 +771,10 @@ internal fun MainActivity.deliver(bmp0: Bitmap, prompt: String, name: String, me
             return false
         }
     }
-    // 单一副本：直接存入历史图册（无 Pictures 中转）
-    var f = History.save(this, bmp, meta) ?: return false
-    ApiServer.noteFile(f)
+    // 单一副本：常驻放大开时原图暂不入历史（放大成功只留放大图；失败才补存原图）
     val always = prefs.getBoolean("upscale_always", false) && model != "yue"
+    var f: File? = null
+    if (!always) { f = History.save(this, bmp, meta); if (f == null) return false; ApiServer.noteFile(f) }
     if (always) {
         status(tr(R.string.upscaling_2x))
         val tUp = System.currentTimeMillis()
@@ -790,17 +790,18 @@ internal fun MainActivity.deliver(bmp0: Bitmap, prompt: String, name: String, me
                     .put("upscale_s", (System.currentTimeMillis() - tUp) / 1000.0).toString()
             }.getOrDefault(meta)
             val upH = History.save(this, upBmp, upMeta)
-            if (upH != null) f = upH
-            ApiServer.noteFile(f)
-            runOnUiThread { img.setImageBitmap(upBmp); lastBitmap = upBmp; lastFile = f; lastMeta = upMeta; addShot(f, upMeta); if (!running) buttons() }
+            val done: File = upH ?: (History.save(this, bmp, meta) ?: return false)   // 放大图存失败：回退原图
+            f = done; ApiServer.noteFile(done)
+            runOnUiThread { img.setImageBitmap(upBmp); lastBitmap = upBmp; lastFile = done; lastMeta = upMeta; addShot(done, upMeta); if (!running) buttons() }
             return true
         }
-        // 放大失败：原图已在历史（上方已存），不额外处理
+        // 放大失败：补存原图
+        f = History.save(this, bmp, meta); if (f == null) return false
+        ApiServer.noteFile(f)
     }
     blurred = null
-    runOnUiThread { img.setImageBitmap(bmp); lastBitmap = bmp; lastFile = f; lastMeta = meta; addShot(f, meta); if (!running) buttons() }
-    blurred = null
-    runOnUiThread { img.setImageBitmap(bmp); lastBitmap = bmp; lastFile = f; lastMeta = meta; addShot(f, meta); if (!running) buttons() }
+    val fDone: File = f ?: return true
+    runOnUiThread { img.setImageBitmap(bmp); lastBitmap = bmp; lastFile = fDone; lastMeta = meta; addShot(fDone, meta); if (!running) buttons() }
     graphView?.let { it.picture = bmp; it.active = if (afterRun != null) "upscale" else null; it.progress = -1f }
     return true
 }
@@ -1029,6 +1030,16 @@ internal fun MainActivity.delShown() {
 }
 
 /** 生成按钮行：提示词/图片跳转（把点到的那一行带进视野） */
+/** 沉底区翻页后把主图滚回屏幕中心（jumpTo 的同款定位） */
+internal fun MainActivity.picDockCenter() {
+    val sv = rootScroll ?: return
+    runCatching {
+        val im = img
+        sv.post { val a = IntArray(2); im.getLocationInWindow(a); val b = IntArray(2); sv.getLocationInWindow(b)
+            sv.smoothScrollTo(0, (a[1] - b[1] + sv.scrollY - px(24)).coerceAtLeast(0)) }
+    }
+}
+
 internal fun MainActivity.jumpTo(v: View) {
     val sv = rootScroll ?: return
     sv.post { val a = IntArray(2); v.getLocationInWindow(a); val b = IntArray(2); sv.getLocationInWindow(b)

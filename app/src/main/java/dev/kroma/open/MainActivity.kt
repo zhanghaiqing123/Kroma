@@ -1401,7 +1401,7 @@ open class MainActivity : Activity() {
             }, lyricsBox, translationCard(), negBox).toTypedArray()),
             card(*listOfNotNull(stepsTv, stepsSb, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, sumRow, sumSb, ratioSw, loraBtn!!, line(field(seedEt), seedBtn), keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!, yueLenBtn!!).toTypedArray()),
             card(foldBox("ext", "拓展", column(*listOfNotNull(startModeRow!!, imgStartBtn, startThumbs, refBoxV!!, countRow, scoutBtn, fromPicture).toTypedArray())) { if (imgStart().isFile) "已选起始图" else "" }))),
-            *(if (nodeScreen) listOfNotNull(extendedDrawer()) else listOfNotNull(memTv, songBox, grid, albumRow, img, lockTv, askTv, reportTv!!, extendedDrawer().takeIf { Advanced.on && modelId != "mage" })).toTypedArray()).toTypedArray()))
+            *(if (nodeScreen) listOfNotNull(extendedDrawer()) else listOfNotNull(memTv, songBox, grid, albumRow, img, lockTv, extendedDrawer().takeIf { Advanced.on && modelId != "mage" })).toTypedArray()).toTypedArray()))
         // 图片操作三行：固定屏幕底部（不在滚动内容里）——删除/翻页导致宽高比变化时按钮纹丝不动
         picDockContent = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL
             setPadding(px(18), px(4), px(18), px(10))

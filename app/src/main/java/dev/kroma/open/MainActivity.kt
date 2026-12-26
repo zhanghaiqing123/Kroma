@@ -504,7 +504,6 @@ open class MainActivity : Activity() {
         // (a recreate keeps the one that was on screen)
         if (savedInstanceState == null || Pictures.kept(this)) Pictures.onStart(this)
         reloadPictures(savedInstanceState?.getString("last"), savedInstanceState?.getString("last_meta"))
-        Thread.setDefaultUncaughtExceptionHandler { _, e -> Logs.add("CRASH ${e.stackTraceToString().take(4000)}"); android.os.Process.killProcess(android.os.Process.myPid()) }
         // only when not granted yet: asking again opened the system's permission screen over the app for a moment on every start (a flicker)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         route()

@@ -1366,11 +1366,13 @@ open class MainActivity : Activity() {
                 addView(goBtn, LinearLayout.LayoutParams(0, px(44), 3f))
                 goBtn.minimumHeight = 0; goBtn.includeFontPadding = false; goBtn.setPadding(px(6), 0, px(6), 0) }) }
         if (nodeScreen) goRow = null; showDownloadRow()      // the new foot bar's rows as the download stands
-        // 图片操作三行：固定屏幕底部（不在滚动内容里）——删除/翻页导致宽高比变化时按钮纹丝不动
-        picDockContent = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL
+        // 图片操作三行：沉底（固定屏幕底部）或传统（跟在图片后面的内容流里）——由设置 pic_dock 决定
+        val docked = prefs.getBoolean("pic_dock", true)
+        if (docked) picDockContent = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL
             setPadding(px(18), px(4), px(18), px(10))
             val rows: Array<out android.view.View> = arrayOf(askTv, reportTv!!, pager, saveRow, upRow)
             rows.forEachIndexed { i, v -> addView(v, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (i < rows.size - 1) bottomMargin = px(10) }) } }
+        val picRows: Array<out android.view.View> = if (docked) arrayOf() else arrayOf(askTv, reportTv!!, pager, saveRow, upRow)
         nextKind = "main"; show(column(*listOfNotNull(
             line(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     addView(ImageView(this@MainActivity).apply { setImageDrawable(packageManager.getApplicationIcon(packageName)) }, LinearLayout.LayoutParams(px(34), px(34)).apply { marginEnd = px(10) })
@@ -1406,7 +1408,7 @@ open class MainActivity : Activity() {
             }, lyricsBox, translationCard(), negBox).toTypedArray()),
             card(*listOfNotNull(stepsTv, stepsSb, ratioLine, ratioRow, lockSw, sizeSb, sizeSbH, sumRow, sumSb, ratioSw, loraBtn!!, line(field(seedEt), seedBtn), keepRow!!, denoiseBtn!!, maskBtn!!, fitBtn!!, yueLenBtn!!).toTypedArray()),
             card(foldBox("ext", "拓展", column(*listOfNotNull(startModeRow!!, imgStartBtn, startThumbs, refBoxV!!, countRow, scoutBtn, fromPicture).toTypedArray())) { if (imgStart().isFile) "已选起始图" else "" }))),
-            *(if (nodeScreen) listOfNotNull(extendedDrawer()) else listOfNotNull(memTv, songBox, grid, albumRow, img, lockTv, extendedDrawer().takeIf { Advanced.on && modelId != "mage" })).toTypedArray()).toTypedArray()))
+            *(if (nodeScreen) listOfNotNull(extendedDrawer()) else listOfNotNull(memTv, songBox, grid, albumRow, img, lockTv, *picRows, extendedDrawer().takeIf { Advanced.on && modelId != "mage" }))).toTypedArray()))
         if (!prefs.contains("auto_save")) askSaveMode()
     }
 

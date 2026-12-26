@@ -272,6 +272,12 @@ internal fun MainActivity.settings() {
         promptEtRef?.let { applyPromptScroll(it, on) }
         on
     }
+    // 主页图片操作按钮沉底（默认开：固定屏幕底部，不被图片宽高比顶动；关=传统模式：按钮跟在图片后面的内容流里）
+    val picDock = toggle(tr(R.string.opt_pic_dock), prefs.getBoolean("pic_dock", true)) { on ->
+        prefs.edit().putBoolean("pic_dock", on).apply()
+        if (!running) route()
+        on
+    }
     // language: the phone's, or one picked here. The screen is rebuilt at once; not while something is running.
     // (no "system" chip: the first screen always picks one, and a phone language the app lacks fell back to English anyway)
     val langs = listOf("en", "ko", "zh", "zh-TW", "ja", "ru", "es", "pt-BR", "de", "fr")
@@ -393,7 +399,7 @@ internal fun MainActivity.settings() {
         if (want) askBatteryFree() else runCatching { startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
         want
     }
-    val box = column(*listOfNotNull(note(tr(R.string.language)), langRow, auto.view, pscroll.view, adult.view.takeIf { BuildConfig.ADULT_OPTION }, adv.view,
+    val box = column(*listOfNotNull(note(tr(R.string.language)), langRow, auto.view, pscroll.view, picDock.view, adult.view.takeIf { BuildConfig.ADULT_OPTION }, adv.view,
         privRow, nsfwRow, clsRow, resRow, batt.view,
         button(tr(R.string.models)) { if (!running) { dlg?.dismiss(); setup() } },
         button(tr(R.string.license_and_notices)) { notices() },

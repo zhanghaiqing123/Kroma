@@ -682,6 +682,7 @@
     <string name="encoding_prompt">正在编码提示词：第 %1$d / %2$d 层 · 已用 %3$d 秒</string>
     <string name="history_kept_favorites">批量删除跳过了 %1$d 张收藏图片</string>
     <string name="opt_prompt_scroll">提示词滚动条（超过 18 行后框内滚动）</string>
+    <string name="opt_pic_dock">主页图片操作按钮沉底（和图片生成按钮一致）</string>
     <string name="lora_importing">正在导入 LoRA</string>
     <string name="importing_model">正在导入模型</string>
     <string name="import_convert_confirm_title">确认导入</string>

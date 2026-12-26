@@ -686,6 +686,7 @@
     <string name="encoding_prompt">Encoding the prompt: layer %1$d of %2$d · %3$d s</string>
     <string name="history_kept_favorites">Multi-delete skipped %1$d favorited picture(s)</string>
     <string name="opt_prompt_scroll">Prompt box scrollbar (scroll inside after 18 lines)</string>
+    <string name="opt_pic_dock">Dock picture actions to the screen bottom (like the Generate button)</string>
     <string name="lora_importing">Importing the LoRA</string>
     <string name="importing_model">Importing model</string>
     <string name="import_convert_confirm_title">Confirm import</string>

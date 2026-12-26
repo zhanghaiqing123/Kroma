@@ -47,9 +47,10 @@ class Adaln(private val dir: File, private val lora: File? = null, private val s
     private inner class Half(val o: org.json.JSONObject) {
         val rows: Int = o.getJSONArray("shape").getInt(0)
         val cols: Int = if (o.getJSONArray("shape").length() > 1) o.getJSONArray("shape").getInt(1) else 1
-        private val buf: java.nio.ShortBuffer = map.duplicate().apply { position((o.getLong("offset") / 2).toInt()) }
+        private val base: Int = (o.getLong("offset") / 2).toInt()
+        private val buf: java.nio.ShortBuffer = map.duplicate()
         val size: Int get() = rows * cols
-        fun get(i: Int): Float = HALF[buf.get(i).toInt() and 0xFFFF]
+        fun get(i: Int): Float = HALF[buf.get(base + i).toInt() and 0xFFFF]   // 绝对 get 不基于 position——必须加 base
         fun f32(): FloatArray = FloatArray(size) { get(it) }
     }
     private fun half(n: String): Half = Half(ts.getJSONObject(n))

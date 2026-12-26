@@ -477,9 +477,7 @@ open class MainActivity : Activity() {
                     put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain") }
                 contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)?.let { u ->
                     contentResolver.openOutputStream(u)?.use { o ->
-                        o.write((Logs.all() + "
-==== crash ====
-" + android.util.Log.getStackTraceString(e)).toByteArray()) } }
+                        o.write((Logs.all() + "\n==== crash ====\n" + android.util.Log.getStackTraceString(e)).toByteArray()) } }
             }
             prev?.uncaughtException(t, e)
         }

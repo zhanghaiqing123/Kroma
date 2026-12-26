@@ -541,7 +541,8 @@ open class MainActivity : Activity() {
     internal fun round(color: Int, r: Int = 14) = android.graphics.drawable.GradientDrawable().apply { setColor(color); cornerRadius = px(r).toFloat() }
     internal fun stack(pad: Int, gap: Int, views: Array<out View>) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(px(pad), px(pad), px(pad), px(pad))
-        views.forEachIndexed { i, v -> addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (i < views.size - 1) bottomMargin = px(gap) }) }
+        views.forEachIndexed { i, v -> (v.parent as? ViewGroup)?.removeView(v)   // 防双亲：视图被两处引用时先脱离旧 parent（启动崩溃的根源）
+            addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (i < views.size - 1) bottomMargin = px(gap) }) }
     }
     internal fun column(vararg views: View) = stack(18, 14, views)
     /** 顶部的小按钮（历史 / 设置） */
